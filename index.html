@@ -3947,7 +3947,7 @@ function renderLeagueDetailRace() {
       <td class="pr-team">${escHtml(t.name)}${t.mine ? ' <span class="pr-you">you</span>' : ''}${bye ? ' <span class="po-bye">★ BYE</span>' : ''}${t.user && t.user !== t.name ? `<div class="pr-user">@${escHtml(t.user)}</div>` : ''}</td>
       <td class="pr-num">${fmtRec(t.cur.w, t.cur.l)}</td>
       <td class="pr-num" title="Sum of the weekly win probabilities shown to the right">+${t.exp.toFixed(1)} <span class="pr-dim">of ${t.games}</span></td>
-      <td class="pr-num pr-final" title="${t.finalW.toFixed(1)}–${t.finalL.toFixed(1)} before rounding">${Math.round(t.finalW)}–${Math.round(t.cur.w + t.cur.l + t.games) - Math.round(t.finalW)}</td>
+      <td class="pr-num pr-final" title="${t.finalW.toFixed(1)}–${t.finalL.toFixed(1)} before rounding">${Math.round(t.finalW)}–${Math.round(t.cur.w + t.cur.l + t.games) - Math.round(t.finalW)}<div class="pr-dim" style="font-size:11px;font-weight:400">${t.finalW.toFixed(1)} exp. wins</div></td>
       <td class="pr-num"><b style="color:${sc}">${outlookPctText(t.prob)}</b>${o.byes > 0 && t.byeProb >= 0.05 ? `<div class="pr-dim" style="color:#e6b422">${outlookPctText(t.byeProb)} bye</div>` : ''}</td>
       ${o.hasDiv ? `<td class="pr-num">${escHtml(t.divName || '')}<div class="pr-dim">${t.divRank === 1 ? '<span class="pr-lead">DIV LEADER</span>' : 'div #' + t.divRank}</div></td>
       <td class="pr-num" title="Chance of finishing first in the division, which guarantees a playoff spot"><b>${outlookPctText(t.pDiv)}</b></td>
@@ -4081,7 +4081,7 @@ function renderLeagueDetailRace() {
       <thead><tr><th>Seed</th><th style="text-align:left">Team</th><th>Now</th><th title="Expected wins from the remaining games: the sum of the weekly percentages">Exp. wins left</th><th title="Current record plus expected wins">Projected final</th><th title="Chance of finishing in the playoff field, from 3,000 simulated finishes">Playoffs</th>${divHead}<th title="Likely best to worst finish (10th to 90th percentile)">Range</th>${head}</tr></thead>
       <tbody>${rows}</tbody>
     </table>${divPanel}${worstPanel ? `<div class="pr-panels">${worstPanel}</div>` : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
-    <div class="pr-foot">Projected final = current record + the sum of each week's win probability. Seeds and playoff odds come from 3,000 simulated finishes (wins first, points for as tiebreak), so a team's seed reflects how those weekly odds add up. Every team is assumed to start its best projected lineup, with byes and IR excluded.${o.anyEst ? ' * = projections not yet published for that week; latest known values used.' : ''}</div>
+    <div class="pr-foot">Projected final = current record + the sum of each week's win probability. Seeds rank teams on projected whole wins (the rounded record shown), then head-to-head, then points for${o.hasDiv ? ', with division winners guaranteed a spot' : ''}. The exp. wins decimal under each record is shown for reference only and is not used for seeding. Playoff odds, bye odds and ranges come from 3,000 simulated finishes. Every team is assumed to start its best projected lineup, with byes and IR excluded.${o.anyEst ? ' * = projections not yet published for that week; latest known values used.' : ''}</div>
   </div>`;
 }
 
@@ -5616,7 +5616,19 @@ async function computeOutlook(lg) {
     }
     stat[id] = { med, lo, hi, mean: mean / n, prob: madeN / n, byeProb: byes > 0 ? byeN / n : 0 };
   });
-  const ranked = [...ids].sort((x, y) => (stat[x].med - stat[y].med) || (stat[x].mean - stat[y].mean));
+  // Displayed seed: ranked on projected WHOLE wins (a partial win can't happen), with the real tiebreakers
+  // (head-to-head, then points for); in divisional leagues division winners are guaranteed a spot first.
+  // Playoff odds and ranges still come from the simulations.
+  const pw = {}; ids.forEach(id => { pw[id] = Math.round(total[id].curW + Math.round(total[id].exp * 10) / 10); });
+  const projOverall = outlookOrder(ids, pw, {}, h2hBase, pfProj);
+  let ranked = projOverall;
+  if (hasDiv) {
+    const wSet = new Set(divisions.map(d => outlookOrder(d.ids, pw, {}, h2hBase, pfProj)[0]));
+    let spots = nPlayoff - wSet.size;
+    const field = projOverall.filter(id => wSet.has(id) || (spots-- > 0));
+    const fSet = new Set(field);
+    ranked = [...field, ...projOverall.filter(id => !fSet.has(id))];
+  }
   const seedOf = {}; ranked.forEach((id, i) => { seedOf[id] = i + 1; });
   // Today's standings with the tiebreakers applied, for the division leaders and "who holds the H2H" notes.
   const curWins = {}, pfNow = {};
