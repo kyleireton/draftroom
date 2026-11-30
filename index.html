@@ -3977,7 +3977,7 @@ function renderLeagueDetailRace() {
       const p = projRec(t);
       return `<div class="pr-divrow${t.mine ? ' mine' : ''}"><span class="pr-divpos">${i + 1}</span>${escHtml(t.name)}`
            + `<span class="pr-divp">${outlookPctText(t.pDiv)} to win it</span>${userLine(t)}`
-           + `<div class="pr-dim">Now ${fmtRec(t.cur.w, t.cur.l)} → projected ${fmtRec(p.w, p.l)}</div>`
+           + `<div class="pr-dim">Now ${fmtRec(t.cur.w, t.cur.l)} → projected ${fmtRec(p.w, p.l)}${i === 0 ? ` · likely seed #${t.seed}${t.seed > o.nPlayoff - 2 ? ' (division title = in, but seeded by record)' : ''}` : ''}</div>`
            + `${t.tie ? `<div class="pr-tie">${tieTxt(t)}</div>` : ''}</div>`;
     }).join('')}</div>`).join('');
 
@@ -4017,7 +4017,7 @@ function renderLeagueDetailRace() {
            + `<div class="pr-dim">Now ${fmtRec(t.cur.w, t.cur.l)} → projected ${fmtRec(p.w, p.l)} · ${escHtml(t.divName || '')}</div>`
            + `<div class="pr-why">${escHtml(whyText(t, i))}</div></div>`;
     }).join('');
-    divPanel = `<div class="pr-panels"><div class="pr-panel"><div class="pr-title" style="font-size:13px">Division leaders</div>${divRows}</div>
+    divPanel = `<div class="pr-panels"><div class="pr-panel"><div class="pr-title" style="font-size:13px">Division leaders</div><div class="pr-dim" style="margin-bottom:6px">A division title guarantees a playoff spot, not a high seed: all qualifiers are seeded by overall record (then head-to-head, then points for), so a division winner can be the last seed.</div>${divRows}</div>
       <div class="pr-panel"><div class="pr-title" style="font-size:13px">Wildcard race <span class="pr-dim">· ${wcSpots} spot${wcSpots === 1 ? '' : 's'} after the division winners</span></div>${wcRows}</div></div>`;
   }
 
