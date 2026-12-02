@@ -4021,6 +4021,22 @@ function renderLeagueDetailRace() {
       <div class="pr-panel"><div class="pr-title" style="font-size:13px">Wildcard race <span class="pr-dim">· ${wcSpots} spot${wcSpots === 1 ? '' : 's'} after the division winners</span></div>${wcRows}</div></div>`;
   }
 
+  // Week-15 first round: most likely opponents for you and the most likely pairings overall.
+  let r1Panel = '';
+  if (o.r1 && o.nPlayoff > o.byes) {
+    const tm = Object.fromEntries(o.teams.map(t => [t.id, t]));
+    const nm = id => { const t = tm[id]; return t ? `${escHtml(t.name)}${t.user && t.user !== t.name ? ` <span class="pr-dim">@${escHtml(t.user)}</span>` : ''}` : id; };
+    const pc = p => outlookPctText(p);
+    const f1 = v => v == null ? '–' : v.toFixed(1);
+    const opps = o.r1.opps.map(x => `<div class="pr-divrow"><b>${nm(x.id)}</b><span class="pr-divp">${pc(x.p)} to face</span>`
+      + `<div class="pr-dim">${x.win == null ? 'No projection yet' : `You win ${pc(x.win)} · projected ${f1(x.me)}–${f1(x.them)}`}</div></div>`).join('');
+    const pairs = o.r1.pairs.map(x => `<div class="pr-divrow">${nm(x.h)} <span class="pr-dim">hosts</span> ${nm(x.l)}<span class="pr-divp">${pc(x.p)}</span>`
+      + `<div class="pr-dim">${x.win == null ? '' : `Host wins ${pc(x.win)} · projected ${f1(x.hm)}–${f1(x.lm)}`}</div></div>`).join('');
+    r1Panel = `<div class="pr-panels"><div class="pr-panel"><div class="pr-title" style="font-size:13px">Your most likely week-15 opponent</div>
+      <div class="pr-dim" style="margin-bottom:6px">Share of 3,000 simulated finishes where you play the team, given that you are in the round (not on a bye). Seeds ${o.byes + 1}–${o.nPlayoff} play: best remaining seed hosts the worst.</div>${opps || '<div class="pr-dim">No first-round game in most simulations.</div>'}</div>
+      <div class="pr-panel"><div class="pr-title" style="font-size:13px">Most likely first-round pairings</div>${pairs}</div></div>`;
+  }
+
   // Worst case: you win nothing more. Who could pass or tie you, how the tiebreakers fall, and which
   // combinations of rivals decide it.
   let worstPanel = '';
@@ -4080,7 +4096,7 @@ function renderLeagueDetailRace() {
     <table class="pr-table">
       <thead><tr><th>Seed</th><th style="text-align:left">Team</th><th>Now</th><th title="Expected wins from the remaining games: the sum of the weekly percentages">Exp. wins left</th><th title="Current record plus expected wins">Projected final</th><th title="Chance of finishing in the playoff field, from 3,000 simulated finishes">Playoffs</th>${divHead}<th title="Likely best to worst finish (10th to 90th percentile)">Range</th>${head}</tr></thead>
       <tbody>${rows}</tbody>
-    </table>${divPanel}${worstPanel ? `<div class="pr-panels">${worstPanel}</div>` : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
+    </table>${divPanel}${r1Panel}${worstPanel ? `<div class="pr-panels">${worstPanel}</div>` : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
     <div class="pr-foot">Projected final = current record + the sum of each week's win probability. Seeds rank teams on projected whole wins (the rounded record shown), then head-to-head, then points for${o.hasDiv ? ', with division winners guaranteed a spot' : ''}. The exp. wins decimal under each record is shown for reference only and is not used for seeding. Playoff odds, bye odds and ranges come from 3,000 simulated finishes. Every team is assumed to start its best projected lineup, with byes and IR excluded.${o.anyEst ? ' * = projections not yet published for that week; latest known values used.' : ''}</div>
   </div>`;
 }
@@ -5493,6 +5509,7 @@ async function computeOutlook(lg) {
   const pow2 = 2 ** Math.ceil(Math.log2(Math.max(2, nPlayoff)));
   const byes = pow2 - nPlayoff;          // 6 teams -> 2 byes, 7 -> 1, 4 or 8 -> none
   const divWinCnt = {}; ids.forEach(id => { divWinCnt[id] = 0; });
+  const pairCnt = {}, oppCnt = {};
   const pfProj = {}; ids.forEach(id => { pfProj[id] = total[id].pf; });
   // One simulated finish. forceLoseId: every game (and median game) of that team is a loss, which is
   // how the worst case below is run. Returns the playoff order (qualifiers first, seeded) and division winners.
@@ -5533,6 +5550,13 @@ async function computeOutlook(lg) {
     if (idx < nPlayoff) made++;
     seeds.push(idx + 1);
     order.forEach((id, i) => { seedCnt[id][i + 1]++; });
+    // First-round pairings: best remaining seed hosts the worst (3v6, 4v5 with two byes).
+    for (let k = 0; byes + k < nPlayoff - 1 - k; k++) {
+      const h = order[byes + k], l = order[nPlayoff - 1 - k];
+      pairCnt[h + '|' + l] = (pairCnt[h + '|' + l] || 0) + 1;
+      if (h === mine.roster_id) oppCnt[l] = (oppCnt[l] || 0) + 1;
+      else if (l === mine.roster_id) oppCnt[h] = (oppCnt[h] || 0) + 1;
+    }
   }
 
   // ── Worst case: you win nothing more ──
@@ -5667,11 +5691,37 @@ async function computeOutlook(lg) {
   const byeProb = stat[mine.roster_id].byeProb;
   const me = total[mine.roster_id];
   const gamesLeft = me.games;
+  // First-round win odds: first playoff week's projections under THIS league's scoring, best lineup per team
+  // (byes and injuries applied), same normal model as the regular-season games.
+  const pwk = Number(lg.settings?.playoff_week_start) || (OUTLOOK_END_WEEK + 1);
+  const d15 = {}; let est15 = false;
+  try {
+    let pj = adjustProjectionsForLeague(lg, await fetchWeekProjections(season, pwk, scoringKey, lg)) || {};
+    if (Object.keys(pj).length < 100) { pj = lastKnown; est15 = true; }
+    let sc = null; try { sc = await fetchWeekKickoffs(pwk, season); } catch(_) {}
+    const pl = sc?.map && Object.keys(sc.map).length ? new Set(Object.keys(sc.map)) : null;
+    if (Object.keys(pj).length) rosters.forEach(r => {
+      const st = outlookBestLineup(r.players, rp, pj, false, { excl: new Set(r.taxi || []), playing: pl, ref: lastKnown, week: pwk, startWk: firstWk, baseline });
+      d15[r.roster_id] = outlookDist(st, pwk);
+    });
+  } catch(_) {}
+  const winP = (a, b) => {
+    const x = d15[a], y = d15[b]; if (!x || !y) return null;
+    const sd = Math.sqrt(x.sd * x.sd + y.sd * y.sd);
+    return sd > 0 ? normalCdf((x.mean - y.mean) / sd) : 0.5;
+  };
   return {
     startWk: firstWk, lockedWk,
     injured: (mine.players || []).filter(pid => (OUTLOOK_MISS[outlookStatus(pid)] || _retWeeks[pid] != null) && (baseline[pid] || lastKnown[pid] || 0) >= 5)
       .map(pid => ({ pid, name: sleeperFullName(pid, sleeperById[pid]) || pid, status: outlookStatus(pid), def: startWk + (OUTLOOK_MISS[outlookStatus(pid)] || 0) })),
     teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hBase : null, pf: pfProj,
+    r1: {
+      wk: pwk, est: est15,
+      opps: Object.entries(oppCnt).map(([id, n]) => ({ id: +id, p: n / OUTLOOK_SIMS, win: winP(mine.roster_id, +id), me: d15[mine.roster_id]?.mean, them: d15[+id]?.mean }))
+        .sort((a, b) => b.p - a.p).slice(0, 5),
+      pairs: Object.entries(pairCnt).map(([k, n]) => { const [h, l] = k.split('|').map(Number); return { h, l, p: n / OUTLOOK_SIMS, win: winP(h, l), hm: d15[h]?.mean, lm: d15[l]?.mean }; })
+        .sort((a, b) => b.p - a.p).slice(0, 8),
+    },
     divisions: divInfo.map(d => ({ name: d.name, order: d.order.map(id => ({ id, name: nameOf(id) })) })),
     at: Date.now(), startWk: firstWk, lockedWk, median, bestBall, nTeams: ids.length, nPlayoff, prob, tier: outlookTier(seed, prob, nPlayoff),
     cur: { w: me.curW, l: me.curL }, likely: me.likely, exp: me.exp, gamesLeft,
