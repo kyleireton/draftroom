@@ -4032,9 +4032,22 @@ function renderLeagueDetailRace() {
       + `<div class="pr-dim">${x.win == null ? 'No projection yet' : `You win ${pc(x.win)} · projected ${f1(x.me)}–${f1(x.them)}`}</div></div>`).join('');
     const pairs = o.r1.pairs.map(x => `<div class="pr-divrow">${nm(x.h)} <span class="pr-dim">hosts</span> ${nm(x.l)}<span class="pr-divp">${pc(x.p)}</span>`
       + `<div class="pr-dim">${x.win == null ? '' : `Host wins ${pc(x.win)} · projected ${f1(x.hm)}–${f1(x.lm)}`}</div></div>`).join('');
+    // Head-to-head lineups for the two most likely opponents.
+    const h2hTbl = x => {
+      if (!x.myLU || !x.theirLU) return '';
+      const n = Math.max(x.myLU.length, x.theirLU.length), c = (p, al) => p ? `<td style="text-align:${al}">${escHtml(p.name)} <span class="pr-dim">${p.proj.toFixed(1)}</span></td>` : '<td></td>';
+      const rows = Array.from({ length: n }, (_, i) => {
+        const a = x.myLU[i], b = x.theirLU[i], lead = a && b ? (a.proj >= b.proj ? 'me' : 'them') : '';
+        return `<tr><td style="text-align:right;${lead === 'me' ? 'font-weight:600' : ''}">${c(a, 'right').replace(/^<td[^>]*>|<\/td>$/g, '')}</td><td class="pr-dim" style="text-align:center">${escHtml((a || b).slot)}</td><td style="${lead === 'them' ? 'font-weight:600' : ''}">${c(b, 'left').replace(/^<td[^>]*>|<\/td>$/g, '')}</td></tr>`;
+      }).join('');
+      return `<div class="pr-panel"><div class="pr-title" style="font-size:13px">Week ${o.r1.wk}: you vs ${nm(x.id)} <span class="pr-dim">· you win ${pc(x.win)}</span></div>
+        <table style="width:100%;font-size:12px;border-collapse:collapse"><thead><tr><th style="text-align:right">You</th><th></th><th style="text-align:left">${nm(x.id)}</th></tr></thead><tbody>${rows}
+        <tr style="border-top:1px solid #444;font-weight:700"><td style="text-align:right">${f1(x.me)}</td><td class="pr-dim" style="text-align:center">Total</td><td>${f1(x.them)}</td></tr></tbody></table></div>`;
+    };
+    const lineups = o.r1.opps.slice(0, 2).map(h2hTbl).join('');
     r1Panel = `<div class="pr-panels"><div class="pr-panel"><div class="pr-title" style="font-size:13px">Your most likely week-15 opponent</div>
       <div class="pr-dim" style="margin-bottom:6px">Share of 3,000 simulated finishes where you play the team, given that you are in the round (not on a bye). Seeds ${o.byes + 1}–${o.nPlayoff} play: best remaining seed hosts the worst.</div>${opps || '<div class="pr-dim">No first-round game in most simulations.</div>'}</div>
-      <div class="pr-panel"><div class="pr-title" style="font-size:13px">Most likely first-round pairings</div>${pairs}</div></div>`;
+      <div class="pr-panel"><div class="pr-title" style="font-size:13px">Most likely first-round pairings</div>${pairs}</div></div>${lineups ? `<div class="pr-panels">${lineups}</div>` : ''}`;
   }
 
   // Worst case: you win nothing more. Who could pass or tie you, how the tiebreakers fall, and which
@@ -5167,6 +5180,12 @@ function outlookTier(seed, prob, nPlayoff) {
 const OUTLOOK_MISS = { OUT: 2, DOUBTFUL: 1, COV: 1, IR: 4, PUP: 4, SUS: 4, SUSPENDED: 4, NA: 4 };
 let _retWeeks = (() => { try { return JSON.parse(localStorage.getItem('dr_ret_weeks') || '{}'); } catch(_) { return {}; } })();
 const outlookStatus = pid => String(_sleeperRawPlayers?.[pid]?.injury_status || '').toUpperCase();
+// Default return week by status, capped for players expected back by the playoffs (override per player in the race view).
+const OUTLOOK_BACK_BY = { 'Brock Bowers': 14, 'Bhayshul Tuten': 15 };   // news-based return weeks (exact)
+function outlookDefaultRet(pid, start) {
+  const wk = OUTLOOK_BACK_BY[sleeperFullName(pid, sleeperById[pid])];
+  return wk != null && OUTLOOK_MISS[outlookStatus(pid)] ? wk : start + (OUTLOOK_MISS[outlookStatus(pid)] || 0);
+}
 
 function outlookBestLineup(pids, rosterPositions, proj, liveWeek, opts = {}) {
   const { excl, playing, ref, locked = [], actualMap = null, skipSet = null, week = 0, startWk = 0, baseline = null } = opts;
@@ -5185,7 +5204,7 @@ function outlookBestLineup(pids, rosterPositions, proj, liveWeek, opts = {}) {
     if (skipSet && skipSet.has(pid)) return;
     if (actualMap && pid in actualMap) { cands.push({ pid, pos, proj: actualMap[pid], actual: actualMap[pid] }); return; }
     // Injury: out until his return week (override, else the status default), then back in the pool.
-    const retWk = _retWeeks[pid] != null ? _retWeeks[pid] : startWk + (OUTLOOK_MISS[inj] || 0);
+    const retWk = _retWeeks[pid] != null ? _retWeeks[pid] : outlookDefaultRet(pid, startWk);
     if (week < retWk) {
       if (pos !== 'K' && pos !== 'DEF' && Math.max(ref?.[pid] || 0, baseline?.[pid] || 0, proj[pid] || 0) >= 6) irOut.push(label());
       return;
@@ -5703,6 +5722,14 @@ async function computeOutlook(lg) {
     if (Object.keys(pj).length) rosters.forEach(r => {
       const st = outlookBestLineup(r.players, rp, pj, false, { excl: new Set(r.taxi || []), playing: pl, ref: lastKnown, week: pwk, startWk: firstWk, baseline });
       d15[r.roster_id] = outlookDist(st, pwk);
+      // Labelled lineup for the head-to-head view: positional slots first, anything beyond them is a flex.
+      const cap = {}; (rp || []).forEach(x => { cap[x] = (cap[x] || 0) + 1; });
+      const used = {}, ord = { QB: 0, RB: 1, WR: 2, TE: 3, FLEX: 4, K: 5, DEF: 6 };
+      d15[r.roster_id].lineup = st.map(p => {
+        used[p.pos] = (used[p.pos] || 0) + 1;
+        const slot = used[p.pos] <= (cap[p.pos] || 0) ? p.pos : 'FLEX';
+        return { slot, pos: p.pos, name: sleeperFullName(p.pid, sleeperById[p.pid]) || p.pid, proj: p.proj };
+      }).sort((a, b) => (ord[a.slot] - ord[b.slot]) || (b.proj - a.proj));
     });
   } catch(_) {}
   const winP = (a, b) => {
@@ -5713,12 +5740,13 @@ async function computeOutlook(lg) {
   return {
     startWk: firstWk, lockedWk,
     injured: (mine.players || []).filter(pid => (OUTLOOK_MISS[outlookStatus(pid)] || _retWeeks[pid] != null) && (baseline[pid] || lastKnown[pid] || 0) >= 5)
-      .map(pid => ({ pid, name: sleeperFullName(pid, sleeperById[pid]) || pid, status: outlookStatus(pid), def: startWk + (OUTLOOK_MISS[outlookStatus(pid)] || 0) })),
+      .map(pid => ({ pid, name: sleeperFullName(pid, sleeperById[pid]) || pid, status: outlookStatus(pid), def: outlookDefaultRet(pid, startWk) })),
     teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hBase : null, pf: pfProj,
     r1: {
       wk: pwk, est: est15,
       opps: Object.entries(oppCnt).map(([id, n]) => ({ id: +id, p: n / OUTLOOK_SIMS, win: winP(mine.roster_id, +id), me: d15[mine.roster_id]?.mean, them: d15[+id]?.mean }))
-        .sort((a, b) => b.p - a.p).slice(0, 5),
+        .sort((a, b) => b.p - a.p).slice(0, 5)
+        .map((x, i) => i < 2 ? { ...x, myLU: d15[mine.roster_id]?.lineup, theirLU: d15[x.id]?.lineup } : x),
       pairs: Object.entries(pairCnt).map(([k, n]) => { const [h, l] = k.split('|').map(Number); return { h, l, p: n / OUTLOOK_SIMS, win: winP(h, l), hm: d15[h]?.mean, lm: d15[l]?.mean }; })
         .sort((a, b) => b.p - a.p).slice(0, 8),
     },
