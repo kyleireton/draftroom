@@ -4030,10 +4030,12 @@ function renderLeagueDetailRace() {
     const slotChip = s => { const col = s === 'FLEX' ? '#a855f7' : (POS_CHIP_COLOR[s] || '#374151'); return `<span style="display:inline-block;min-width:38px;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;color:#fff;background:${col}55;border:1px solid ${col}">${s}</span>`; };
     const pctBadge = p => { if (p == null) return ''; const h = winProbHue(p); return `<span style="display:inline-block;padding:2px 8px;border-radius:5px;font-weight:800;background:hsl(${h},55%,22%);border:1px solid hsl(${h},60%,36%);color:hsl(${h},75%,82%)">${Math.round(p * 100)}%</span>`; };
     const f1 = v => v == null ? '–' : v.toFixed(1);
-    const opps = o.r1.opps.map(x => `<div class="pr-divrow"><b>${nm(x.id)}</b><span class="pr-divp">${pc(x.p)} to face</span>`
+    const opps = o.r1.opps.map(x => `<div class="pr-divrow"><b>${nm(x.id)}</b>${x.projected ? ' <span class="pr-lead">PROJECTED</span>' : ''}<span class="pr-divp">${pc(x.p)} in sims</span>`
       + `<div class="pr-dim">${x.win == null ? 'No projection yet' : `You win ${pctBadge(x.win)} · projected ${f1(x.me)}–${f1(x.them)}`}</div></div>`).join('');
-    const pairs = o.r1.pairs.map(x => `<div class="pr-divrow">${nm(x.h)} <span class="pr-dim">hosts</span> ${nm(x.l)}<span class="pr-divp">${pc(x.p)}</span>`
-      + `<div class="pr-dim">${x.win == null ? '' : `Host wins ${pctBadge(x.win)} · projected ${f1(x.hm)}–${f1(x.lm)}`}</div></div>`).join('');
+    const pairRow = (x, tag) => `<div class="pr-divrow">${tag ? `<span class="pr-dim">#${x.hs}</span> ` : ''}${nm(x.h)} <span class="pr-dim">vs</span> ${tag ? `<span class="pr-dim">#${x.ls}</span> ` : ''}${nm(x.l)}${tag ? '' : `<span class="pr-divp">${pc(x.p)}</span>`}`
+      + `<div class="pr-dim">${x.win == null ? '' : `${escHtml((o.teams.find(t => t.id === x.h) || {}).name || '')} wins ${pctBadge(x.win)} · projected ${f1(x.hm)}–${f1(x.lm)}`}</div></div>`;
+    const bracket = o.r1.proj.map(x => pairRow(x, true)).join('');
+    const pairs = o.r1.pairs.slice(0, 5).map(x => pairRow(x, false)).join('');
     // Head-to-head lineups for the two most likely opponents.
     const h2hTbl = x => {
       if (!x.myLU || !x.theirLU) return '';
@@ -4056,8 +4058,10 @@ function renderLeagueDetailRace() {
     };
     const lineups = o.r1.opps.slice(0, 2).map(h2hTbl).join('');
     r1Panel = `<div class="pr-panels"><div class="pr-panel"><div class="pr-title" style="font-size:13px">Your most likely week-15 opponent</div>
-      <div class="pr-dim" style="margin-bottom:6px">Share of 3,000 simulated finishes where you play the team, given that you are in the round (not on a bye). Seeds ${o.byes + 1}–${o.nPlayoff} play: best remaining seed hosts the worst.</div>${opps || '<div class="pr-dim">No first-round game in most simulations.</div>'}</div>
-      <div class="pr-panel"><div class="pr-title" style="font-size:13px">Most likely first-round pairings</div>${pairs}</div></div>${lineups ? `<div class="pr-panels">${lineups}</div>` : ''}`;
+      <div class="pr-dim" style="margin-bottom:6px">Share of 3,000 simulated finishes where you play the team, given that you are in the round (not on a bye). Seeds ${o.byes + 1}–${o.nPlayoff} play: highest remaining seed vs lowest. The PROJECTED opponent comes from the seeds shown above; the % is how often the simulations produce that matchup.</div>${opps || '<div class="pr-dim">No first-round game in most simulations.</div>'}</div>
+      <div class="pr-panel"><div class="pr-title" style="font-size:13px">Projected week-15 bracket</div>${bracket}
+        <div class="pr-dim" style="margin:6px 0">${o.byes ? `Seed 1 then plays the winner of #${o.byes + 2} vs #${o.nPlayoff - 1}${o.byes > 1 ? `, seed 2 the winner of #${o.byes + 1} vs #${o.nPlayoff}` : ''}.` : ''}</div>
+        <div class="pr-title" style="font-size:13px">Most common pairings in the simulations</div>${pairs}</div></div>${lineups ? `<div class="pr-panels">${lineups}</div>` : ''}`;
   }
 
   // Worst case: you win nothing more. Who could pass or tie you, how the tiebreakers fall, and which
@@ -5766,9 +5770,16 @@ async function computeOutlook(lg) {
     teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hBase : null, pf: pfProj,
     r1: {
       wk: pwk, est: est15,
-      opps: Object.entries(oppCnt).map(([id, n]) => ({ id: +id, p: n / OUTLOOK_SIMS, win: winP(mine.roster_id, +id), me: d15[mine.roster_id]?.mean, them: d15[+id]?.mean }))
-        .sort((a, b) => b.p - a.p).slice(0, 5)
-        .map((x, i) => i < 2 ? { ...x, myLU: d15[mine.roster_id]?.lineup, theirLU: d15[x.id]?.lineup } : x),
+      // Projected bracket from the displayed seeds: best remaining seed plays the worst (3v6, 4v5 with two byes).
+      proj: (() => { const out = []; for (let k = 0; byes + k < nPlayoff - 1 - k; k++) out.push({ h: ranked[byes + k], l: ranked[nPlayoff - 1 - k], hs: byes + k + 1, ls: nPlayoff - k }); return out; })()
+        .map(x => ({ ...x, p: (pairCnt[x.h + '|' + x.l] || 0) / OUTLOOK_SIMS, win: winP(x.h, x.l), hm: d15[x.h]?.mean, lm: d15[x.l]?.mean })),
+      opps: (() => {
+        const all = Object.entries(oppCnt).map(([id, n]) => ({ id: +id, p: n / OUTLOOK_SIMS })).sort((a, b) => b.p - a.p);
+        const pr = (() => { for (let k = 0; byes + k < nPlayoff - 1 - k; k++) { const h = ranked[byes + k], l = ranked[nPlayoff - 1 - k]; if (h === mine.roster_id) return l; if (l === mine.roster_id) return h; } return null; })();
+        const list = pr != null ? [{ id: pr, p: oppCnt[pr] ? oppCnt[pr] / OUTLOOK_SIMS : 0, projected: true }, ...all.filter(x => x.id !== pr)] : all;
+        return list.slice(0, 5).map((x, i) => ({ ...x, win: winP(mine.roster_id, x.id), me: d15[mine.roster_id]?.mean, them: d15[x.id]?.mean,
+          ...(i < 2 ? { myLU: d15[mine.roster_id]?.lineup, theirLU: d15[x.id]?.lineup } : {}) }));
+      })(),
       pairs: Object.entries(pairCnt).map(([k, n]) => { const [h, l] = k.split('|').map(Number); return { h, l, p: n / OUTLOOK_SIMS, win: winP(h, l), hm: d15[h]?.mean, lm: d15[l]?.mean }; })
         .sort((a, b) => b.p - a.p).slice(0, 8),
     },
