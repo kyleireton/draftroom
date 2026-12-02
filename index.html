@@ -4027,22 +4027,32 @@ function renderLeagueDetailRace() {
     const tm = Object.fromEntries(o.teams.map(t => [t.id, t]));
     const nm = id => { const t = tm[id]; return t ? `${escHtml(t.name)}${t.user && t.user !== t.name ? ` <span class="pr-dim">@${escHtml(t.user)}</span>` : ''}` : id; };
     const pc = p => outlookPctText(p);
+    const slotChip = s => { const col = s === 'FLEX' ? '#a855f7' : (POS_CHIP_COLOR[s] || '#374151'); return `<span style="display:inline-block;min-width:38px;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;color:#fff;background:${col}55;border:1px solid ${col}">${s}</span>`; };
+    const pctBadge = p => { if (p == null) return ''; const h = winProbHue(p); return `<span style="display:inline-block;padding:2px 8px;border-radius:5px;font-weight:800;background:hsl(${h},55%,22%);border:1px solid hsl(${h},60%,36%);color:hsl(${h},75%,82%)">${Math.round(p * 100)}%</span>`; };
     const f1 = v => v == null ? '–' : v.toFixed(1);
     const opps = o.r1.opps.map(x => `<div class="pr-divrow"><b>${nm(x.id)}</b><span class="pr-divp">${pc(x.p)} to face</span>`
-      + `<div class="pr-dim">${x.win == null ? 'No projection yet' : `You win ${pc(x.win)} · projected ${f1(x.me)}–${f1(x.them)}`}</div></div>`).join('');
+      + `<div class="pr-dim">${x.win == null ? 'No projection yet' : `You win ${pctBadge(x.win)} · projected ${f1(x.me)}–${f1(x.them)}`}</div></div>`).join('');
     const pairs = o.r1.pairs.map(x => `<div class="pr-divrow">${nm(x.h)} <span class="pr-dim">hosts</span> ${nm(x.l)}<span class="pr-divp">${pc(x.p)}</span>`
-      + `<div class="pr-dim">${x.win == null ? '' : `Host wins ${pc(x.win)} · projected ${f1(x.hm)}–${f1(x.lm)}`}</div></div>`).join('');
+      + `<div class="pr-dim">${x.win == null ? '' : `Host wins ${pctBadge(x.win)} · projected ${f1(x.hm)}–${f1(x.lm)}`}</div></div>`).join('');
     // Head-to-head lineups for the two most likely opponents.
     const h2hTbl = x => {
       if (!x.myLU || !x.theirLU) return '';
-      const n = Math.max(x.myLU.length, x.theirLU.length), c = (p, al) => p ? `<td style="text-align:${al}">${escHtml(p.name)} <span class="pr-dim">${p.proj.toFixed(1)}</span></td>` : '<td></td>';
-      const rows = Array.from({ length: n }, (_, i) => {
-        const a = x.myLU[i], b = x.theirLU[i], lead = a && b ? (a.proj >= b.proj ? 'me' : 'them') : '';
-        return `<tr><td style="text-align:right;${lead === 'me' ? 'font-weight:600' : ''}">${c(a, 'right').replace(/^<td[^>]*>|<\/td>$/g, '')}</td><td class="pr-dim" style="text-align:center">${escHtml((a || b).slot)}</td><td style="${lead === 'them' ? 'font-weight:600' : ''}">${c(b, 'left').replace(/^<td[^>]*>|<\/td>$/g, '')}</td></tr>`;
+      const c = (p, al) => p ? `<td style="text-align:${al}">${escHtml(p.name)} <span class="pr-dim">${p.proj.toFixed(1)}</span></td>` : '<td></td>';
+      // Pair players slot by slot (second RB with second RB, FLEX with FLEX), so a missing slot never shifts the rows.
+      const pairs = [], by = (L, s) => L.filter(p => p.slot === s);
+      ['QB', 'RB', 'WR', 'TE', 'FLEX', 'K', 'DEF'].forEach(s => {
+        const A = by(x.myLU, s), B = by(x.theirLU, s);
+        for (let i = 0; i < Math.max(A.length, B.length); i++) pairs.push([A[i], B[i], s]);
+      });
+      const rows = pairs.map(([a, b, s]) => {
+        const lead = a && b ? (a.proj >= b.proj ? 'me' : 'them') : '';
+        a = a ? { ...a, slot: s } : a; b = b ? { ...b, slot: s } : b;
+        return `<tr><td style="text-align:right;${lead === 'me' ? 'font-weight:600' : ''}">${c(a, 'right').replace(/^<td[^>]*>|<\/td>$/g, '')}</td><td style="text-align:center">${slotChip((a || b).slot)}</td><td style="${lead === 'them' ? 'font-weight:600' : ''}">${c(b, 'left').replace(/^<td[^>]*>|<\/td>$/g, '')}</td></tr>`;
       }).join('');
-      return `<div class="pr-panel"><div class="pr-title" style="font-size:13px">Week ${o.r1.wk}: you vs ${nm(x.id)} <span class="pr-dim">· you win ${pc(x.win)}</span></div>
+      return `<div class="pr-panel"><div class="pr-title" style="font-size:13px">Week ${o.r1.wk}: you vs ${nm(x.id)}</div>
         <table style="width:100%;font-size:12px;border-collapse:collapse"><thead><tr><th style="text-align:right">You</th><th></th><th style="text-align:left">${nm(x.id)}</th></tr></thead><tbody>${rows}
-        <tr style="border-top:1px solid #444;font-weight:700"><td style="text-align:right">${f1(x.me)}</td><td class="pr-dim" style="text-align:center">Total</td><td>${f1(x.them)}</td></tr></tbody></table></div>`;
+        <tr style="border-top:1px solid #444;font-weight:700"><td style="text-align:right">${f1(x.me)}</td><td class="pr-dim" style="text-align:center">Total</td><td>${f1(x.them)}</td></tr>
+        <tr><td style="text-align:right;padding-top:6px">${pctBadge(x.win)}</td><td class="pr-dim" style="text-align:center">Win %</td><td style="padding-top:6px">${pctBadge(x.win == null ? null : 1 - x.win)}</td></tr></tbody></table></div>`;
     };
     const lineups = o.r1.opps.slice(0, 2).map(h2hTbl).join('');
     r1Panel = `<div class="pr-panels"><div class="pr-panel"><div class="pr-title" style="font-size:13px">Your most likely week-15 opponent</div>
@@ -5719,8 +5729,20 @@ async function computeOutlook(lg) {
     if (Object.keys(pj).length < 100) { pj = lastKnown; est15 = true; }
     let sc = null; try { sc = await fetchWeekKickoffs(pwk, season); } catch(_) {}
     const pl = sc?.map && Object.keys(sc.map).length ? new Set(Object.keys(sc.map)) : null;
+    const rosteredAll = new Set(rosters.flatMap(r => r.players || []));
     if (Object.keys(pj).length) rosters.forEach(r => {
       const st = outlookBestLineup(r.players, rp, pj, false, { excl: new Set(r.taxi || []), playing: pl, ref: lastKnown, week: pwk, startWk: firstWk, baseline });
+      // An empty K or DEF slot is assumed filled by the best free agent (picked up in time), as in the weekly view.
+      ['K', 'DEF'].forEach(pos => {
+        if (!(rp || []).includes(pos) || st.some(p => p.pos === pos)) return;
+        let best = null;
+        Object.keys(pj).forEach(pid => {
+          if (rosteredAll.has(pid) || _sleeperRawPlayers?.[pid]?.position !== pos) return;
+          const team = lockTeamOfPid(pid); if (pl && team && !pl.has(team)) return;
+          if (!best || pj[pid] > best.proj) best = { pid, pos, proj: pj[pid], fa: true };
+        });
+        if (best) st.push(best);
+      });
       d15[r.roster_id] = outlookDist(st, pwk);
       // Labelled lineup for the head-to-head view: positional slots first, anything beyond them is a flex.
       const cap = {}; (rp || []).forEach(x => { cap[x] = (cap[x] || 0) + 1; });
@@ -5728,7 +5750,7 @@ async function computeOutlook(lg) {
       d15[r.roster_id].lineup = st.map(p => {
         used[p.pos] = (used[p.pos] || 0) + 1;
         const slot = used[p.pos] <= (cap[p.pos] || 0) ? p.pos : 'FLEX';
-        return { slot, pos: p.pos, name: sleeperFullName(p.pid, sleeperById[p.pid]) || p.pid, proj: p.proj };
+        return { slot, pos: p.pos, name: (sleeperFullName(p.pid, sleeperById[p.pid]) || p.pid) + (p.fa ? ' (waiver)' : ''), proj: p.proj };
       }).sort((a, b) => (ord[a.slot] - ord[b.slot]) || (b.proj - a.proj));
     });
   } catch(_) {}
