@@ -3748,6 +3748,51 @@ function ldwColumn(t, topTotal, rosterPositions, ctx) {
   </div>`;
 }
 
+// ── Matchup simulation: every starter's league-scored projection with its spread, and the two team-score curves ──
+let _msimOpen = false;
+function matchupSimHtml(me, opp, week) {
+  const phase = seasonPhaseSdMultiplier(week);
+  const sdOf = p => {
+    if (p.locked) return 0;
+    const k = SCORE_SD[p.pos] || SCORE_SD_DEFAULT, v = p.projPts;
+    return v == null ? k.a * phase : v <= 0 ? 0 : (k.a + k.b * v) * phase;
+  };
+  const meanOf = p => p.locked ? (p.liveScore || 0) : (p.projPts || 0);
+  const A = lineupScoreDist(me, week), B = lineupScoreDist(opp, week);
+  const sd = Math.sqrt(A.sd * A.sd + B.sd * B.sd) || 1, win = normalCdf((A.mean - B.mean) / sd);
+  const lo = Math.max(0, Math.min(A.mean - 3.3 * A.sd, B.mean - 3.3 * B.sd)), hi = Math.max(A.mean + 3.3 * A.sd, B.mean + 3.3 * B.sd);
+  const W = 520, H = 130, X = v => (v - lo) / (hi - lo) * W;
+  const pdf = (m, s, x) => Math.exp(-0.5 * ((x - m) / s) ** 2) / (s * 2.5066);
+  const peak = Math.max(pdf(A.mean, A.sd || 1, A.mean), pdf(B.mean, B.sd || 1, B.mean));
+  const curve = (d, col) => {
+    const pts = []; for (let i = 0; i <= 80; i++) { const x = lo + (hi - lo) * i / 80; pts.push(`${X(x).toFixed(1)},${(H - 18 - (d.sd ? pdf(d.mean, d.sd, x) / peak : 0) * (H - 34)).toFixed(1)}`); }
+    return `<polygon points="${X(lo)},${H - 18} ${pts.join(' ')} ${X(hi)},${H - 18}" fill="${col}" fill-opacity="0.28" stroke="${col}" stroke-width="1.5"/>`
+      + `<line x1="${X(d.mean)}" x2="${X(d.mean)}" y1="10" y2="${H - 18}" stroke="${col}" stroke-dasharray="3 3"/>`
+      + `<text x="${X(d.mean)}" y="${H - 4}" text-anchor="middle" font-size="11" fill="${col}" font-weight="700">${d.mean.toFixed(1)}</text>`;
+  };
+  const svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:560px;height:auto">${curve(A, '#38bdf8')}${curve(B, '#fb923c')}</svg>`;
+  // Starters paired slot by slot, each with projection and 80% range.
+  const order = ['QB', 'RB', 'WR', 'TE', 'FLEX', 'SUPER_FLEX', 'REC_FLEX', 'WRRB_FLEX', 'K', 'DEF'];
+  const by = (L, sl) => (L.starters || []).filter(p => p.slot === sl);
+  const col = { QB: '#ef4444', RB: '#22c55e', WR: '#3b82f6', TE: '#f59e0b', K: '#a78bfa', DEF: '#94a3b8' };
+  const maxV = Math.max(30, ...[...me.starters, ...opp.starters].map(p => meanOf(p) + 1.28 * sdOf(p)));
+  const cell = p => {
+    if (!p) return '<td></td><td></td>';
+    const m = meanOf(p), s = sdOf(p), l = Math.max(0, m - 1.2816 * s), h = m + 1.2816 * s, c = col[p.pos] || '#64748b';
+    const bar = `<span style="position:relative;display:inline-block;width:90px;height:8px;background:#1e2530;border-radius:4px;vertical-align:middle"><i style="position:absolute;left:${l / maxV * 100}%;width:${Math.max(2, (h - l) / maxV * 100)}%;top:0;bottom:0;background:${c}66;border-radius:4px"></i><b style="position:absolute;left:${m / maxV * 100}%;top:-1px;width:3px;height:10px;background:${c}"></b></span>`;
+    return `<td style="padding:2px 6px"><span style="color:${c};font-weight:700">${escHtml(p.name || '?')}</span>${p.locked ? ' <span class="pr-dim">played</span>' : ''}</td>`
+         + `<td style="padding:2px 6px;white-space:nowrap">${bar} <b>${m.toFixed(1)}</b> <span class="pr-dim">${p.locked ? 'final' : `${l.toFixed(0)}–${h.toFixed(0)}`}</span></td>`;
+  };
+  const rows = []; 
+  order.forEach(sl => { const a = by(me, sl), b = by(opp, sl); for (let i = 0; i < Math.max(a.length, b.length); i++) rows.push(`<tr><td class="pr-dim" style="padding:2px 6px;text-align:center">${sl}</td>${cell(a[i])}${cell(b[i])}</tr>`); });
+  const pc = Math.round(win * 100);
+  return `<details class="ldw-sim" ${_msimOpen ? 'open' : ''} ontoggle="_msimOpen=this.open" style="margin-top:8px"><summary style="cursor:pointer;font-weight:700">Matchup simulation · you win ${pc}% · ${A.mean.toFixed(1)} vs ${B.mean.toFixed(1)}</summary>
+    <div class="pr-dim" style="margin:6px 0">Each projection is Sleeper's projected stats re-scored with this league's settings. The bar is the player's likely range (80%); the curves are each team's possible final score (spread ${A.sd.toFixed(1)} and ${B.sd.toFixed(1)}). Played players count at their actual score. 80% range for the margin: ${(A.mean - B.mean - 1.2816 * sd).toFixed(0)} to ${(A.mean - B.mean + 1.2816 * sd) >= 0 ? '+' : ''}${(A.mean - B.mean + 1.2816 * sd).toFixed(0)}.</div>
+    ${svg}
+    <div style="font-size:11px;margin:2px 0 6px"><span style="color:#38bdf8">■ ${escHtml(me.name)}</span> &nbsp; <span style="color:#fb923c">■ ${escHtml(opp.name)}</span></div>
+    <table style="width:100%;font-size:12px;border-collapse:collapse"><tbody>${rows.join('')}</tbody></table></details>`;
+}
+
 function renderLeagueDetailWeekly() {
   const grid = document.getElementById('ld-team-grid');
   const bn   = document.getElementById('ldw-banner');
@@ -3896,7 +3941,7 @@ function renderLeagueDetailWeekly() {
       <span class="tot">${opp.standing ? `#${opp.standing.rank}/${opp.standing.of}` : (hasProj ? opp.projTotal.toFixed(1) : '—')}</span>
       <span class="sub">${opp.standing ? `${opp.standing.value.toFixed(2)} startable share` : ''}${hasProj ? ` · ${opp.projTotal.toFixed(1)} proj · ${opp.remaining} to play` : ''}</span></div>
     <div class="ldw-note">Week ${leagueWeek ?? '—'} · optimal lineups${hasProj ? (highNote ? ' · ' + highNote : '') : ' · projections not published yet'}</div>
-  </div>`;
+  </div>${hasProj ? matchupSimHtml(me, opp, leagueWeek) : ''}`;
   bn.style.display = '';
 }
 
