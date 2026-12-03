@@ -5564,7 +5564,17 @@ async function computeOutlook(lg) {
       done.add(r.roster_id); done.add(other.roster_id);
       const a = dist[r.roster_id], b = dist[other.roster_id];
       const sd = Math.sqrt(a.sd * a.sd + b.sd * b.sd);
-      const pA = sd > 0 ? normalCdf((a.mean - b.mean) / sd) : (a.mean > b.mean ? 1 : a.mean < b.mean ? 0 : 0.5);
+      let pA = sd > 0 ? normalCdf((a.mean - b.mean) / sd) : (a.mean > b.mean ? 1 : a.mean < b.mean ? 0 : 0.5);
+      // Your own game this week: use the Start/Sit weekly view's number (your lineup as slotted by your rankings,
+      // locks and live scores included), so the two screens can never show different odds for the same game.
+      let wkOverride = null;
+      if (w === startWk && (r.roster_id === mine.roster_id || other.roster_id === mine.roster_id)) {
+        try {
+          const wd = allLeaguesCache[weeklyCacheKey(lid)];
+          const h = wd?.loaded && wd.week === w ? weeklyH2H(lg, wd) : null;
+          if (h && isFinite(h.winPct)) { pA = r.roster_id === mine.roster_id ? h.winPct : 1 - h.winPct; wkOverride = h; }
+        } catch(_) {}
+      }
       simGames.push([r.roster_id, other.roster_id, pA, w]);
       Object.assign(wkEntry(r.roster_id, w),     { opp: nameOf(other.roster_id), oppId: other.roster_id, p: pA });
       Object.assign(wkEntry(other.roster_id, w), { opp: nameOf(r.roster_id),     oppId: r.roster_id,     p: 1 - pA });
@@ -5578,6 +5588,7 @@ async function computeOutlook(lg) {
         info.opp = u?.metadata?.team_name || u?.display_name || `Team ${oppId}`;
         info.pWin = r.roster_id === mine.roster_id ? pA : 1 - pA;
         info.oppMean = dist[oppId].mean;
+        if (wkOverride) { info.myMean = wkOverride.myScore; info.oppMean = wkOverride.oppScore; info.fromWeekly = true; }
       }
     });
     if (median) {
@@ -5972,6 +5983,7 @@ function buildOutlookCell(lg) {
     if (!x.byeKnown) lines.push('NFL schedule unavailable, byes not applied');
     if (x.est) lines.push('Projections for this week are not published yet: latest known values used');
     const mark = (x.est || !x.byeKnown) ? '*' : '';
+    if (x.fromWeekly) lines.push('Same lineups and odds as the weekly Start/Sit view');
     if (x.live) lines.push('Live: players whose games have started count at their actual score so far');
     const top = x.pWin != null ? Math.round(x.pWin * 100) + '%' : '—';
     const sub = `Wk${x.w}${mark}${x.live ? ' ●' : ''}` + (o.median ? ` · ${x.pMed != null ? 'med ' + Math.round(x.pMed * 100) + '%' : 'med —'}` : '');
