@@ -6664,22 +6664,28 @@ function scoreStatsForLeague(lg, pid, stats) {
   const ss = lg?.scoring_settings;
   if (!ss || !stats) return null;
   const pos = _sleeperRawPlayers?.[pid]?.position;
-  if (pos === 'DEF' || pos === 'K' || pos === 'DST') return null;   // brackets / kicker tiers: keep Sleeper's total
+  const isDef = pos === 'DEF' || pos === 'DST', isK = pos === 'K';   // DEF: the feed's pts_allow_* / yds_allow_* bracket flags score against the league's own brackets, like Sleeper's app
   let pts = 0, used = 0;
   Object.keys(stats).forEach(k => {
-    if (_SCORE_SKIP.test(k)) return;
+    if (_SCORE_SKIP.test(k) && !/^pts_allow_/.test(k)) return;   // pts_allow_* are bracket flags, not totals
+    if (isK && /^fgmiss_/.test(k) && Number(ss.fgmiss)) return;   // counted once, below
     const w = Number(ss[k]), v = Number(stats[k]);
     if (!isFinite(w) || !isFinite(v) || !w || !v) return;
     pts += v * w; used++;
   });
+  if (isK && Number(ss.fgmiss)) {
+    const miss = Object.keys(stats).filter(k => /^fgmiss_/.test(k)).reduce((a, k) => a + (Number(stats[k]) || 0), 0)
+              || Math.max(0, (Number(stats.fga) || 0) - (Number(stats.fgm) || 0));
+    pts += miss * Number(ss.fgmiss);
+  }
   // Position-specific reception premiums (TEP etc.) when the feed doesn't break them out itself.
   const prem = { TE: 'bonus_rec_te', RB: 'bonus_rec_rb', WR: 'bonus_rec_wr' }[pos];
   if (prem && Number(ss[prem]) && stats[prem] == null && Number(stats.rec)) pts += Number(stats.rec) * Number(ss[prem]);
   if (!used) return null;
-  // Guard against a schema mismatch: if the league-scored total is wildly off Sleeper's own total for the same
-  // scoring type, trust Sleeper's number instead.
+  // Guard against a schema mismatch (skill positions): if the league-scored total is wildly off Sleeper's own total
+  // for the same scoring type, trust Sleeper's number instead. K and DEF legitimately differ by league.
   const base = stats[{ 1: 'pts_ppr', 0.5: 'pts_half_ppr', 0: 'pts_std' }[ss.rec]];
-  if (base >= 4 && (pts < 0.55 * base || pts > 1.8 * base)) return null;
+  if (!isDef && !isK && base >= 4 && (pts < 0.55 * base || pts > 1.8 * base)) return null;
   return Math.round(pts * 10) / 10;
 }
 
