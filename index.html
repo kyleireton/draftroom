@@ -1042,6 +1042,7 @@ body {
 .po-status .po-chip { display:inline-block; }
 .po-boxes { display:flex; gap:4px; flex-wrap:nowrap; }
 .po-box { display:inline-flex; flex-direction:column; align-items:center; justify-content:center; box-sizing:border-box; width:78px; height:40px; padding:3px 4px; border:1px solid; border-radius:6px; line-height:1.15; cursor:help; flex:0 0 78px; }
+.po-box.po-elim { box-shadow:0 0 0 1.5px #e6b422; }
 .po-box b { font-size:12px; font-weight:700; }
 .po-box i { font-size:8.5px; font-style:normal; opacity:.8; white-space:nowrap; }
 .po-box.none { background:#111827; border-color:#1e2530; color:#4b5563; }
@@ -4181,11 +4182,29 @@ function renderLeagueDetailRace() {
     const tt = o.title, tm2 = Object.fromEntries(o.teams.map(t => [t.id, t]));
     const nm2 = id => { const t = tm2[id]; return t ? `${escHtml(t.name)}${t.user && t.user !== t.name ? ` <span class="pr-dim">@${escHtml(t.user)}</span>` : ''}` : id; };
     const rowsT = tt.teams.filter(x => x.made >= 0.005).map(x => `<tr${x.mine ? ' class="mine"' : ''}><td style="text-align:left">${nm2(x.id)}</td><td>${outlookPctText(x.made)}</td><td>${outlookPctText(x.inFinal)}</td><td><b>${outlookPctText(x.champ)}</b></td></tr>`).join('');
-    const finals = tt.finals.map(f => `<div class="pr-divrow">${nm2(f.a)} <span class="pr-dim">vs</span> ${nm2(f.b)}<span class="pr-divp">${outlookPctText(f.p)}</span></div>`).join('');
     titlePanel = `<div class="pr-panels"><div class="pr-panel"><div class="pr-title" style="font-size:13px">Championship forecast <span class="pr-dim">· weeks ${tt.pwk}–${tt.champWk}, 3,000 simulations</span></div>
-      <table style="width:100%;font-size:12px;border-collapse:collapse"><thead><tr><th style="text-align:left">Team</th><th>Playoffs</th><th>Reach final</th><th>Title</th></tr></thead><tbody>${rowsT}</tbody></table></div>
-      <div class="pr-panel"><div class="pr-title" style="font-size:13px">Most likely championship games</div>${finals}
+      <table style="width:100%;font-size:12px;border-collapse:collapse"><thead><tr><th style="text-align:left">Team</th><th>Playoffs</th><th>Reach final</th><th>Title</th></tr></thead><tbody>${rowsT}</tbody></table>
       <div class="pr-dim" style="margin-top:6px">Each simulated regular season is seeded with the league's tiebreakers, then the bracket is played with every team's projected lineup for weeks ${tt.pwk}–${tt.champWk}.</div></div></div>`;
+  }
+
+
+  // Why your projection moves week to week.
+  let whyPanel = '';
+  if (o.why) {
+    const y = o.why, cl = { start: 'background:rgba(34,197,94,.16);font-weight:700', bench: 'opacity:.45', bye: 'color:#f87171', out: 'color:#fbbf24' };
+    const pc = { QB: '#ef4444', RB: '#22c55e', WR: '#3b82f6', TE: '#f59e0b' };
+    const head = y.weeks.map(w => `<th title="${y.est[w] ? 'Projections not published yet for this week: latest known values used' : ''}">Wk ${w}${w >= (o.title?.pwk || 99) ? ' ★' : ''}${y.est[w] ? '*' : ''}</th>`).join('');
+    const rowsW = y.rows.map(r => `<tr><td style="text-align:left;white-space:nowrap"><span style="color:${pc[r.pos]};font-weight:700">${r.pos}</span> ${escHtml(r.name)} <span class="pr-dim">${escHtml(r.team)}</span></td>${y.weeks.map(w => {
+      const c = r.cells[w];
+      const lab = c.st === 'bye' ? 'BYE' : c.st === 'out' ? 'OUT' : c.v.toFixed(1);
+      const sub = (c.st === 'bye' || c.st === 'out') ? `<div class="pr-dim" style="font-size:10px">would be ${c.v.toFixed(1)}</div>` : (c.opp ? `<div class="pr-dim" style="font-size:10px">vs ${escHtml(c.opp)}</div>` : '');
+      return `<td style="${cl[c.st]};padding:2px 6px;text-align:center">${lab}${sub}</td>`;
+    }).join('')}</tr>`).join('');
+    whyPanel = `<div class="pr-panels"><div class="pr-panel" style="grid-column:1/-1"><div class="pr-title" style="font-size:13px">Why your projection moves week to week <span class="pr-dim">· Salmon St scoring</span></div>
+      <table style="width:100%;font-size:12px;border-collapse:collapse"><thead><tr><th style="text-align:left">Player</th>${head}</tr></thead><tbody>${rowsW}
+      <tr style="border-top:1px solid #444;font-weight:700"><td style="text-align:left">Lineup total <span class="pr-dim">(starters, incl. K/DEF)</span></td>${y.weeks.map(w => `<td style="text-align:center">${y.total[w].toFixed(1)}</td>`).join('')}</tr>
+      <tr><td class="pr-dim" style="text-align:left">What changed</td>${y.weeks.map(w => `<td class="pr-dim" style="font-size:10px;text-align:center">${escHtml(y.notes[w] || '')}</td>`).join('')}</tr></tbody></table>
+      <div class="pr-dim" style="margin-top:6px">Green = starts in your best lineup · faded = bench · BYE / OUT = unavailable that week (the number shown is what he would score). Opponent is the NFL matchup behind that projection. Returns use the return weeks set in the race view.</div></div></div>`;
   }
 
   // Week-15 first round: most likely opponents for you and the most likely pairings overall.
@@ -4199,11 +4218,7 @@ function renderLeagueDetailRace() {
     const f1 = v => v == null ? '–' : v.toFixed(1);
     const opps = o.r1.opps.map(x => `<div class="pr-divrow"><b>${nm(x.id)}</b>${x.projected ? ' <span class="pr-lead">PROJECTED</span>' : ''}<span class="pr-divp">${pc(x.p)} in sims</span>`
       + `<div class="pr-dim">${x.win == null ? 'No projection yet' : `You win ${pctBadge(x.win)} · projected ${f1(x.me)}–${f1(x.them)}`}</div></div>`).join('');
-    const pairRow = (x, tag) => `<div class="pr-divrow">${tag ? `<span class="pr-dim">#${x.hs}</span> ` : ''}${nm(x.h)} <span class="pr-dim">vs</span> ${tag ? `<span class="pr-dim">#${x.ls}</span> ` : ''}${nm(x.l)}${tag ? '' : `<span class="pr-divp">${pc(x.p)}</span>`}`
-      + `<div class="pr-dim">${x.win == null ? '' : `${escHtml((o.teams.find(t => t.id === x.h) || {}).name || '')} wins ${pctBadge(x.win)} · projected ${f1(x.hm)}–${f1(x.lm)}`}</div></div>`;
-    const bracket = o.r1.proj.map(x => pairRow(x, true)).join('');
-    const pairs = o.r1.pairs.slice(0, 5).map(x => pairRow(x, false)).join('');
-    // Head-to-head lineups for the two most likely opponents.
+    // Head-to-head lineups for your most likely opponent.
     const h2hTbl = x => {
       if (!x.myLU || !x.theirLU) return '';
       const c = (p, al) => p ? `<td style="text-align:${al}">${escHtml(p.name)} <span class="pr-dim">${p.proj.toFixed(1)}</span></td>` : '<td></td>';
@@ -4223,52 +4238,9 @@ function renderLeagueDetailRace() {
         <tr style="border-top:1px solid #444;font-weight:700"><td style="text-align:right">${f1(x.me)}</td><td class="pr-dim" style="text-align:center">Total</td><td>${f1(x.them)}</td></tr>
         <tr><td style="text-align:right;padding-top:6px">${pctBadge(x.win)}</td><td class="pr-dim" style="text-align:center">Win %</td><td style="padding-top:6px">${pctBadge(x.win == null ? null : 1 - x.win)}</td></tr></tbody></table></div>`;
     };
-    const lineups = o.r1.opps.slice(0, 2).map(h2hTbl).join('');
+    const lineups = o.r1.opps.slice(0, 1).map(h2hTbl).join('');
     r1Panel = `<div class="pr-panels"><div class="pr-panel"><div class="pr-title" style="font-size:13px">Your most likely week-15 opponent</div>
-      <div class="pr-dim" style="margin-bottom:6px">Share of 3,000 simulated finishes where you play the team, given that you are in the round (not on a bye). Seeds ${o.byes + 1}–${o.nPlayoff} play: highest remaining seed vs lowest. The PROJECTED opponent comes from the seeds shown above; the % is how often the simulations produce that matchup.</div>${opps || '<div class="pr-dim">No first-round game in most simulations.</div>'}</div>
-      <div class="pr-panel"><div class="pr-title" style="font-size:13px">Projected week-15 bracket</div>${bracket}
-        <div class="pr-dim" style="margin:6px 0">${o.byes ? `Seed 1 then plays the winner of #${o.byes + 2} vs #${o.nPlayoff - 1}${o.byes > 1 ? `, seed 2 the winner of #${o.byes + 1} vs #${o.nPlayoff}` : ''}.` : ''}</div>
-        <div class="pr-title" style="font-size:13px">Most common pairings in the simulations</div>${pairs}</div></div>${lineups ? `<div class="pr-panels">${lineups}</div>` : ''}`;
-  }
-
-  // Worst case: you win nothing more. Who could pass or tie you, how the tiebreakers fall, and which
-  // combinations of rivals decide it.
-  let worstPanel = '';
-  const ws = o.worst;
-  if (ws) {
-    const tb = o.hasDiv ? 'head-to-head first, then points for' : 'points for';
-    const names = a => a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
-    const scenText = s => !s.names.length ? `No rival reaches ${ws.myW} wins`
-      : s.names.length === 1 ? `Only ${s.names[0]} reaches ${ws.myW}+ wins`
-      : `${names(s.names)} all reach ${ws.myW}+ wins`;
-    const riskiest = ws.scenarios.filter(s => s.p >= 0.02).sort((a, b) => a.make - b.make)[0];
-    const rivalRows = ws.rivals.map(r => {
-      const h = r.h2h.w > r.h2h.l ? `You hold it (${fmtRec(r.h2h.w, r.h2h.l)})`
-              : r.h2h.l > r.h2h.w ? `They hold it (${fmtRec(r.h2h.w, r.h2h.l)})`
-              : r.h2h.w + r.h2h.l > 0 ? `Split (${fmtRec(r.h2h.w, r.h2h.l)})` : 'None played';
-      const pf = Math.round(Math.abs(r.pfDiff));
-      const pfTxt = pf === 0 ? 'level' : r.pfDiff > 0 ? `you lead by ${pf}` : `they lead by ${pf}`;
-      const meets = r.meets.map(m => `plays ${escHtml(m.name)} in week ${m.weeks.join(', ')}`).join('; ');
-      return `<tr><td class="pr-team">${escHtml(r.name)}${r.user && r.user !== r.name ? `<div class="pr-user">@${escHtml(r.user)}</div>` : ''}</td>
-        <td class="pr-num">${fmtRec(r.curW, r.curL)}<div class="pr-dim">${r.games} left</div></td>
-        <td class="pr-num">${r.need ? `needs ${r.need} win${r.need === 1 ? '' : 's'}` : 'already there'}</td>
-        <td class="pr-num"><b>${outlookPctText(r.pReach)}</b></td>
-        <td class="pr-num">${outlookPctText(r.pAhead)}</td>
-        <td class="pr-num">${h}<div class="pr-dim">points for: ${pfTxt}</div></td>
-        <td class="pr-dim" style="text-align:left">${meets ? 'This rival ' + meets : ''}</td></tr>`;
-    }).join('');
-    const scenRows = ws.scenarios.map(s => `<tr><td>${escHtml(scenText(s))}</td><td class="pr-num">${outlookPctText(s.p)}</td>
-      <td class="pr-num"><b style="color:${s.make >= 0.7 ? '#4ade80' : s.make >= 0.3 ? '#fbbf24' : '#f87171'}">${outlookPctText(s.make)}</b></td></tr>`).join('');
-    worstPanel = `<div class="pr-panel pr-worst"><div class="pr-title" style="font-size:14px">Worst case: you win nothing more <span class="pr-dim">· you would finish ${fmtRec(ws.myW, ws.myL)}</span></div>
-      <div class="pr-why" style="font-size:13px">You still make the playoffs in <b>${outlookPctText(ws.prob)}</b> of simulated seasons where you lose every remaining game${o.median ? ' (median games included)' : ''}, against <b>${outlookPctText(o.prob)}</b> in the normal projection.${ws.seedIfIn ? ` When you do get in, the most common seed is #${ws.seedIfIn}.` : ''}${ws.divWin != null && ws.divWin >= 0.02 ? ` You win your division in ${outlookPctText(ws.divWin)}.` : ''}
-      Ties at ${ws.myW} wins are broken by ${tb}.</div>
-      ${ws.rivals.length ? `<div class="pr-divname" style="margin-top:12px">Who could pass or tie you</div>
-      <table class="pr-table"><thead><tr><th style="text-align:left">Team</th><th>Record</th><th>To reach ${ws.myW}</th><th title="Chance they finish with ${ws.myW} or more wins">Reaches</th><th title="Chance they finish ahead of you after tiebreakers">Ahead of you</th><th>Head-to-head tiebreaker</th><th style="text-align:left">Notes</th></tr></thead><tbody>${rivalRows}</tbody></table>
-      <div class="pr-divname" style="margin-top:12px">What decides it</div>
-      <table class="pr-table"><thead><tr><th style="text-align:left">Scenario</th><th>How often</th><th>You make it</th></tr></thead><tbody>${scenRows}</tbody></table>
-      ${riskiest ? `<div class="pr-why" style="margin-top:8px;font-size:13px">The outcome to watch: <b>${escHtml(scenText(riskiest))}</b>. It happens ${outlookPctText(riskiest.p)} of the time and you get in ${outlookPctText(riskiest.make)} of those.</div>` : ''}`
-      : `<div class="pr-why" style="margin-top:8px">No other team is realistically able to reach ${ws.myW} wins from here, so there is nothing to lose to.</div>`}
-    </div>`;
+      <div class="pr-dim" style="margin-bottom:6px">Share of 3,000 simulated finishes where you play the team, given that you are in the round (not on a bye). Seeds ${o.byes + 1}–${o.nPlayoff} play: highest remaining seed vs lowest. The PROJECTED opponent comes from the projected seeds; the % is how often the simulations produce that matchup.</div>${opps || '<div class="pr-dim">No first-round game in most simulations.</div>'}</div></div>${lineups ? `<div class="pr-panels">${lineups}</div>` : ''}`;
   }
 
   // Lineup assumptions: injured players on your roster and the week each is assumed back.
@@ -4290,7 +4262,7 @@ function renderLeagueDetailRace() {
     <table class="pr-table">
       <thead><tr><th>Seed</th><th style="text-align:left">Team</th><th>Now</th><th title="Expected wins from the remaining games: the sum of the weekly percentages">Exp. wins left</th><th title="Current record plus expected wins">Projected final</th><th title="Chance of finishing in the playoff field, from 3,000 simulated finishes">Playoffs</th>${divHead}<th title="Likely best to worst finish (10th to 90th percentile)">Range</th>${head}</tr></thead>
       <tbody>${rows}</tbody>
-    </table>${divPanel}${r1Panel}${titlePanel}${(leagueMeta.roster_positions || []).includes('DEF') ? '<div class="pr-panels"><div class="pr-panel" id="def-stream" style="grid-column:1/-1">Loading defenses…</div></div>' : ''}${worstPanel ? `<div class="pr-panels">${worstPanel}</div>` : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
+    </table>${divPanel}${r1Panel}${titlePanel}${whyPanel}${(leagueMeta.roster_positions || []).includes('DEF') ? '<div class="pr-panels"><div class="pr-panel" id="def-stream" style="grid-column:1/-1">Loading defenses…</div></div>' : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
     <div class="pr-foot">Projected final = current record + the sum of each week's win probability. Seeds rank teams on projected whole wins (the rounded record shown), then head-to-head, then points for${o.hasDiv ? ', with division winners guaranteed a spot' : ''}. The exp. wins decimal under each record is shown for reference only and is not used for seeding. Playoff odds, bye odds and ranges come from 3,000 simulated finishes. Every team is assumed to start its best projected lineup, with byes and IR excluded.${o.anyEst ? ' * = projections not yet published for that week; latest known values used.' : ''}</div>
   </div>`;
   if (document.getElementById('def-stream')) renderDefStream(leagueMeta, o);
@@ -5376,7 +5348,7 @@ function outlookBestLineup(pids, rosterPositions, proj, liveWeek, opts = {}) {
   // Live week: locked = started players pinned to their slot at their real score; actualMap = real scores
   // for played players (best ball counts them wherever they sit); skipSet = played players who can no longer be started.
   const KNOWN = new Set(['QB','RB','WR','TE','K','DEF']);
-  const cands = [], byeOut = [], irOut = [];
+  const cands = [], byeOut = [], irOut = [], byeAll = [], irAll = [];
   (pids || []).forEach(pid => {
     const raw = _sleeperRawPlayers?.[pid];
     const pos = raw?.position;
@@ -5390,13 +5362,14 @@ function outlookBestLineup(pids, rosterPositions, proj, liveWeek, opts = {}) {
     // Injury: out until his return week (override, else the status default), then back in the pool.
     const retWk = _retWeeks[pid] != null ? _retWeeks[pid] : outlookDefaultRet(pid, startWk);
     if (week < retWk) {
+      irAll.push(pid);
       if (pos !== 'K' && pos !== 'DEF' && Math.max(ref?.[pid] || 0, baseline?.[pid] || 0, proj[pid] || 0) >= 6) irOut.push(label());
       return;
     }
     // Bye: this player's NFL team has no game that week.
     if (playing && pos !== 'DEF') {
       const team = lockTeamOfPid(pid);
-      if (team && !playing.has(team)) { if (Math.max(ref?.[pid] || 0, baseline?.[pid] || 0, proj[pid] || 0) >= 6) byeOut.push(label()); return; }
+      if (team && !playing.has(team)) { byeAll.push(pid); if (Math.max(ref?.[pid] || 0, baseline?.[pid] || 0, proj[pid] || 0) >= 6) byeOut.push(label()); return; }
     }
     if (playing && pos === 'DEF' && !playing.has(lockTeamOfPid(pid))) return;
     let v = proj[pid];
@@ -5420,7 +5393,7 @@ function outlookBestLineup(pids, rosterPositions, proj, liveWeek, opts = {}) {
   slots.filter(x => KNOWN.has(x)).forEach(x => take([x]));
   const FLEX = { WRRB_FLEX: ['RB','WR'], REC_FLEX: ['WR','TE'], FLEX: ['RB','WR','TE'], SUPER_FLEX: ['QB','RB','WR','TE'] };
   ['WRRB_FLEX','REC_FLEX','FLEX','SUPER_FLEX'].forEach(f => slots.filter(x => x === f).forEach(() => take(FLEX[f])));
-  out.byeOut = byeOut; out.irOut = irOut;
+  out.byeOut = byeOut; out.irOut = irOut; out.byeAll = byeAll; out.irAll = irAll;
   return out;
 }
 
@@ -5622,6 +5595,7 @@ async function computeOutlook(lg) {
 
   // Healthy baseline per player: average of his positive projections over the last six weeks. The feed zeroes
   // players who are out, so this is what a player returning from injury is assumed to score.
+  const whyRaw = {};                                  // your lineup, byes and outs for each week (for the "why" table)
   const baseline = {}, bCnt = {};
   for (let bw = Math.max(1, firstWk - 6); bw < firstWk; bw++) {
     try {
@@ -5657,6 +5631,7 @@ async function computeOutlook(lg) {
       const st = outlookBestLineup(r.players, rp, proj, w === startWk,
         { excl: new Set(r.taxi || []), playing, ref: lastKnown, week: w, startWk: firstWk, baseline, ...(liveCtx || {}) });
       dist[r.roster_id] = outlookDist(st, w);
+      if (r.roster_id === mine.roster_id) whyRaw[w] = { pts: Object.fromEntries((r.players || []).map(pid => [pid, proj[pid]])), start: new Set(st.map(p => p.pid)), byeAll: st.byeAll || [], irAll: st.irAll || [], total: st.reduce((a, p) => a + (p.actual != null ? p.actual : p.proj), 0), opp: sched?.opp || {}, est };
       Object.assign(wkEntry(r.roster_id, w), { mean: dist[r.roster_id].mean, byeOut: st.byeOut || [], irOut: st.irOut || [] });
       if (r.roster_id === mine.roster_id) { myBye = st.byeOut || []; myIr = st.irOut || []; }
     });
@@ -5934,6 +5909,7 @@ async function computeOutlook(lg) {
           if (best) st.push(best);
         });
         d[r.roster_id] = outlookDist(st, w);
+        if (r.roster_id === mine.roster_id) whyRaw[w] = { pts: Object.fromEntries((r.players || []).map(pid => [pid, pj[pid]])), start: new Set(st.map(p => p.pid)), byeAll: st.byeAll || [], irAll: st.irAll || [], total: st.reduce((a, p) => a + p.proj, 0), opp: sc?.opp || {}, est: w === pwk ? est15 : true };
         // Labelled lineup for the head-to-head view: positional slots first, anything beyond them is a flex.
         const cap = {}; (rp || []).forEach(x => { cap[x] = (cap[x] || 0) + 1; });
         const used = {}, ord = { QB: 0, RB: 1, WR: 2, TE: 3, FLEX: 4, K: 5, DEF: 6 };
@@ -5962,12 +5938,17 @@ async function computeOutlook(lg) {
   };
   let bracket = [1]; while (bracket.length < 2 ** nRounds) { const n = bracket.length * 2; bracket = bracket.flatMap(x => [x, n + 1 - x]); }
   const adv = {}, finalCnt = {}; ids.forEach(id => { adv[id] = new Array(nRounds).fill(0); });
+  const mid = mine.roster_id, myR = Array.from({ length: nRounds }, () => ({ play: 0, bye: 0, opp: {} }));
   allOrders.forEach(ord => {
     let cur = bracket.map(sd => ord[sd - 1] ?? null);
     for (let r = 0; r < nRounds; r++) {
       const nxt = [];
       for (let i = 0; i < cur.length; i += 2) {
         const a = cur[i], b = cur[i + 1]; let win;
+        if (a === mid || b === mid) {                       // your path: a game, or a bye
+          if (a == null || b == null) myR[r].bye++;
+          else { myR[r].play++; const o2 = a === mid ? b : a; myR[r].opp[o2] = (myR[r].opp[o2] || 0) + 1; }
+        }
         if (a == null) win = b; else if (b == null) win = a;
         else {
           win = Math.random() < winPW(pwk + r, a, b) ? a : b;
@@ -5980,6 +5961,45 @@ async function computeOutlook(lg) {
     }
   });
   const N3 = allOrders.length || 1;
+  // Your playoff path, round by round: the opponent you most often meet GIVEN that you are in that game (so week 16 assumes
+  // you won week 15, week 17 assumes you won week 16), your win chance against him, and how often you are there at all.
+  const po = myR.map((x, r) => {
+    const top = Object.entries(x.opp).sort((p, q) => q[1] - p[1])[0], oid = top ? +top[0] : null, w = pwk + r;
+    return { w, pPlay: x.play / N3, pBye: x.bye / N3, oppId: oid, opp: oid != null ? nameOf(oid) : null, pOpp: top ? top[1] / x.play : 0,
+      pWin: oid != null ? winPW(w, mid, oid) : null,
+      myMean: (dW[w]?.[mid] || d15[mid])?.mean, oppMean: oid != null ? (dW[w]?.[oid] || d15[oid])?.mean : null };
+  });
+  // "Why" table: each of your players week by week: projection, opponent, and whether he starts, sits, is on bye or out.
+  const why = (() => {
+    const weeks = Object.keys(whyRaw).map(Number).sort((a, b) => a - b);
+    if (!weeks.length) return null;
+    const POS = { QB: 0, RB: 1, WR: 2, TE: 3 }, rows = [];
+    (mine.players || []).forEach(pid => {
+      const pos = _sleeperRawPlayers?.[pid]?.position; if (!(pos in POS)) return;
+      const cells = {}; let best = 0, show = false;
+      weeks.forEach(w => {
+        const R = whyRaw[w], raw = R.pts[pid], base = baseline[pid] || lastKnown[pid] || 0;
+        const v = raw != null && raw > 0 ? raw : base;
+        const st = R.start.has(pid) ? 'start' : R.irAll.includes(pid) ? 'out' : R.byeAll.includes(pid) ? 'bye' : 'bench';
+        cells[w] = { v: Math.round(v * 10) / 10, st, opp: R.opp[lockTeamOfPid(pid)] || null };
+        best = Math.max(best, v); if (st === 'start' || (st !== 'bench' && v >= 5)) show = true;
+      });
+      if (show) rows.push({ pid, pos, name: sleeperFullName(pid, sleeperById[pid]) || pid, team: lockTeamOfPid(pid), best, cells });
+    });
+    rows.sort((a, b) => POS[a.pos] - POS[b.pos] || b.best - a.best);
+    const notes = {};                                  // what changed since the previous column
+    weeks.forEach((w, i) => {
+      if (!i) return;
+      const back = [], gone = [];
+      rows.forEach(r => {
+        const a = r.cells[weeks[i - 1]].st, b = r.cells[w].st, last = r.name.split(' ').slice(-1)[0];
+        if ((a === 'out' || a === 'bye') && b !== 'out' && b !== 'bye') back.push(last);
+        if ((b === 'out' || b === 'bye') && a !== 'out' && a !== 'bye') gone.push(last);
+      });
+      notes[w] = [back.length ? 'back: ' + back.join(', ') : '', gone.length ? 'out/bye: ' + gone.join(', ') : ''].filter(Boolean).join(' · ');
+    });
+    return { weeks, rows, total: Object.fromEntries(weeks.map(w => [w, Math.round(whyRaw[w].total * 10) / 10])), notes, est: Object.fromEntries(weeks.map(w => [w, !!whyRaw[w].est])) };
+  })();
   const title = {
     pwk, champWk, rounds: nRounds,
     teams: ids.map(id => ({ id, name: nameOf(id), user: userOf(id), mine: id === mine.roster_id, made: stat[id].prob,
@@ -5991,7 +6011,7 @@ async function computeOutlook(lg) {
     startWk: firstWk, lockedWk,
     injured: (mine.players || []).filter(pid => (OUTLOOK_MISS[outlookStatus(pid)] || _retWeeks[pid] != null) && (baseline[pid] || lastKnown[pid] || 0) >= 5)
       .map(pid => ({ pid, name: sleeperFullName(pid, sleeperById[pid]) || pid, status: outlookStatus(pid), def: outlookDefaultRet(pid, startWk) })),
-    teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hBase : null, pf: pfProj, title,
+    teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hBase : null, pf: pfProj, title, po, why,
     r1: {
       wk: pwk, est: est15,
       // Projected bracket from the displayed seeds: best remaining seed plays the worst (3v6, 4v5 with two byes).
@@ -6082,7 +6102,7 @@ function buildOutlookCell(lg) {
   const o = _outlookCache[lg.league_id];
   if (!o) return `<td class="sb-loading">Projecting…</td>`;
   if (o.skip) return `<td class="sb-loading" title="${escHtml(o.skip)}">—</td>`;
-  const boxes = o.weeks.map(x => {
+  const regBox = x => {
     const lines = [];
     lines.push(x.opp ? `Week ${x.w}: ${Math.round((x.pWin ?? 0) * 100)}% to beat ${x.opp}` : `Week ${x.w}: no opponent`);
     if (x.oppMean != null) lines.push(`Projected ${x.myMean.toFixed(0)} to ${x.oppMean.toFixed(0)}`);
@@ -6097,21 +6117,26 @@ function buildOutlookCell(lg) {
     const top = x.pWin != null ? Math.round(x.pWin * 100) + '%' : '—';
     const sub = `Wk${x.w}${mark}${x.live ? ' ●' : ''}` + (o.median ? ` · ${x.pMed != null ? 'med ' + Math.round(x.pMed * 100) + '%' : 'med —'}` : '');
     return winProbBox(x.pWin, top, sub, lines.join('\n'));
-  }).join('');
-  const note = o.noGames ? '' : `<div class="po-sub">likely W ${o.likely}/${o.gamesLeft} · exp ${o.exp.toFixed(1)}${o.median ? ' · each week = 2 games' : ''}</div>`;
-  return `<td class="po-cell"><div class="po-boxes">${boxes || '<span class="sb-loading">No games left through week 14</span>'}</div>${note}</td>`;
-}
-
-// Column 3: the big picture through the championship week, from the same 3,000 simulated seasons.
-function buildTitleCell(lg) {
-  const o = _outlookCache[lg.league_id];
-  if (!o) return `<td class="sb-loading">Projecting…</td>`;
-  if (o.skip || !o.title) return `<td class="sb-loading">—</td>`;
-  const t = o.title, me = t.teams.find(x => x.mine), fav = t.teams[0];
-  const h = winProbHue(Math.min(1, (me?.champ || 0) * 3));        // 33%+ title odds reads as green
-  const tip = `Playoffs run weeks ${t.pwk}–${t.champWk} (${t.rounds} round${t.rounds > 1 ? 's' : ''}). Title odds are from the same simulations as the seed, played out with each week's projected lineups.`;
-  return `<td class="po-status" title="${escHtml(tip)}"><span class="po-chip" style="color:hsl(${h},75%,72%);border-color:hsl(${h},60%,36%);background:#0d1117">🏆 ${outlookPctText(me?.champ || 0)} title</span>
-    <div class="po-sub">${outlookPctText(me?.inFinal || 0)} reach the final · fav: <b style="color:#cbd5e1">${escHtml(fav.mine ? 'you' : fav.name)}</b> ${outlookPctText(fav.champ)}</div></td>`;
+  };
+  // Rolling window: the next 3 weeks from the first unfinished one, regular season then playoff rounds, nothing past the title game.
+  const poBox = x => {
+    const lab = `Wk${x.w}★`;
+    if (x.pBye > 0.5) return winProbBox(null, '—', lab + ' bye', `Week ${x.w}: first-round bye in ${outlookPctText(x.pBye)} of simulations`);
+    if (x.pPlay < 0.05 || x.opp == null) return winProbBox(null, '—', lab, `Week ${x.w}: you reach this round in only ${outlookPctText(x.pPlay)} of simulations`);
+    const first = x.w === o.title?.pwk;
+    const lines = [`Week ${x.w} (playoffs): ${Math.round(x.pWin * 100)}% to beat ${x.opp}`,
+      first ? `Most likely opponent from the projected seeds (${outlookPctText(x.pOpp)} of simulations where you play)`
+            : `Assumes you advance: most likely opponent in that round (${outlookPctText(x.pOpp)})`,
+      `${outlookPctText(x.pPlay)} chance you are in this game`];
+    if (x.myMean != null && x.oppMean != null) lines.push(`Projected ${x.myMean.toFixed(0)} to ${x.oppMean.toFixed(0)}`);
+    return winProbBox(x.pWin, Math.round(x.pWin * 100) + '%', lab, lines.join('\n')).replace('class="po-box"', 'class="po-box po-elim"');
+  };
+  const items = [...o.weeks.map(x => ({ w: x.w, html: regBox(x) })),
+                 ...(o.po || []).filter(x => x.w >= o.startWk).map(x => ({ w: x.w, html: poBox(x) }))]
+    .sort((p, q) => p.w - q.w).slice(0, 3);
+  const boxes = items.map(x => x.html).join('');
+  const note = o.noGames || !o.weeks.length ? '' : `<div class="po-sub">likely W ${o.likely}/${o.gamesLeft} · exp ${o.exp.toFixed(1)}${o.median ? ' · each week = 2 games' : ''}</div>`;
+  return `<td class="po-cell"><div class="po-boxes">${boxes || '<span class="sb-loading">No games left</span>'}</div>${note}</td>`;
 }
 
 function buildOutlookDetailRow() { return ''; }
