@@ -6139,6 +6139,18 @@ function buildOutlookCell(lg) {
   return `<td class="po-cell"><div class="po-boxes">${boxes || '<span class="sb-loading">No games left</span>'}</div>${note}</td>`;
 }
 
+// Championship column: the big picture through the title game, from the same 3,000 simulated seasons.
+function buildTitleCell(lg) {
+  const o = _outlookCache[lg.league_id];
+  if (!o) return `<td class="sb-loading">Projecting…</td>`;
+  if (o.skip || !o.title) return `<td class="sb-loading">—</td>`;
+  const t = o.title, me = t.teams.find(x => x.mine), fav = t.teams[0];
+  const h = winProbHue(Math.min(1, (me?.champ || 0) * 3));        // 33%+ title odds reads as green
+  const tip = `Playoffs run weeks ${t.pwk}–${t.champWk} (${t.rounds} round${t.rounds > 1 ? 's' : ''}). Title odds are from the same simulations as the seed, played out with each week's projected lineups.`;
+  return `<td class="po-status" title="${escHtml(tip)}"><span class="po-chip" style="color:hsl(${h},75%,72%);border-color:hsl(${h},60%,36%);background:#0d1117">🏆 ${outlookPctText(me?.champ || 0)} title</span>
+    <div class="po-sub">${outlookPctText(me?.inFinal || 0)} reach the final · fav: <b style="color:#cbd5e1">${escHtml(fav.mine ? 'you' : fav.name)}</b> ${outlookPctText(fav.champ)}</div></td>`;
+}
+
 function buildOutlookDetailRow() { return ''; }
 
 // Seed sort: same projected seed -> alphabetical (the table's name tiebreak). Top-2 seeds form one
