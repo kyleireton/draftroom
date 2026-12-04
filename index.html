@@ -4191,20 +4191,21 @@ function renderLeagueDetailRace() {
   // Why your projection moves week to week.
   let whyPanel = '';
   if (o.why) {
-    const y = o.why, cl = { start: 'background:rgba(34,197,94,.16);font-weight:700', bench: 'opacity:.45', bye: 'color:#f87171', out: 'color:#fbbf24' };
+    const y = o.why;
     const pc = { QB: '#ef4444', RB: '#22c55e', WR: '#3b82f6', TE: '#f59e0b' };
     const head = y.weeks.map(w => `<th title="${y.est[w] ? 'Projections not published yet for this week: latest known values used' : ''}">Wk ${w}${w >= (o.title?.pwk || 99) ? ' ★' : ''}${y.est[w] ? '*' : ''}</th>`).join('');
-    const rowsW = y.rows.map(r => `<tr><td style="text-align:left;white-space:nowrap"><span style="color:${pc[r.pos]};font-weight:700">${r.pos}</span> ${escHtml(r.name)} <span class="pr-dim">${escHtml(r.team)}</span></td>${y.weeks.map(w => {
-      const c = r.cells[w];
-      const lab = c.st === 'bye' ? 'BYE' : c.st === 'out' ? 'OUT' : c.v.toFixed(1);
-      const sub = (c.st === 'bye' || c.st === 'out') ? `<div class="pr-dim" style="font-size:10px">would be ${c.v.toFixed(1)}</div>` : (c.opp ? `<div class="pr-dim" style="font-size:10px">vs ${escHtml(c.opp)}</div>` : '');
-      return `<td style="${cl[c.st]};padding:2px 6px;text-align:center">${lab}${sub}</td>`;
-    }).join('')}</tr>`).join('');
+    const cellW = (r, w) => {
+      const c = r.cells[w], col = pc[r.pos], opp = c.opp ? ` · vs ${escHtml(c.opp)}` : '';
+      if (c.st === 'start') return `<td style="text-align:center;padding:4px 6px"><div style="display:inline-block;min-width:46px;padding:3px 8px;border-radius:7px;background:${col};color:#0b1220;font-weight:800;font-size:13px">${c.v.toFixed(1)}</div><div style="font-size:10px;color:${col};font-weight:700">${c.slot || r.pos}<span class="pr-dim" style="font-weight:400">${opp}</span></div></td>`;
+      if (c.st === 'bye' || c.st === 'out') return `<td style="text-align:center;padding:4px 6px"><span style="display:inline-block;padding:2px 7px;border-radius:5px;border:1px dashed ${c.st === 'bye' ? '#f87171' : '#fbbf24'};color:${c.st === 'bye' ? '#f87171' : '#fbbf24'};font-weight:700;font-size:11px">${c.st === 'bye' ? 'BYE' : 'OUT'}</span><div class="pr-dim" style="font-size:10px">would be ${c.v.toFixed(1)}</div></td>`;
+      return `<td style="text-align:center;padding:4px 6px;color:#64748b">${c.v.toFixed(1)}<div style="font-size:10px">bench${opp}</div></td>`;
+    };
+    const rowsW = y.rows.map(r => `<tr style="border-top:1px solid #1e2530"><td style="text-align:left;white-space:nowrap"><span style="color:${pc[r.pos]};font-weight:800">${r.pos}</span> ${escHtml(r.name)} <span class="pr-dim">${escHtml(r.team)}</span></td>${y.weeks.map(w => cellW(r, w)).join('')}</tr>`).join('');
     whyPanel = `<div class="pr-panels"><div class="pr-panel" style="grid-column:1/-1"><div class="pr-title" style="font-size:13px">Why your projection moves week to week <span class="pr-dim">· Salmon St scoring</span></div>
       <table style="width:100%;font-size:12px;border-collapse:collapse"><thead><tr><th style="text-align:left">Player</th>${head}</tr></thead><tbody>${rowsW}
       <tr style="border-top:1px solid #444;font-weight:700"><td style="text-align:left">Lineup total <span class="pr-dim">(starters, incl. K/DEF)</span></td>${y.weeks.map(w => `<td style="text-align:center">${y.total[w].toFixed(1)}</td>`).join('')}</tr>
       <tr><td class="pr-dim" style="text-align:left">What changed</td>${y.weeks.map(w => `<td class="pr-dim" style="font-size:10px;text-align:center">${escHtml(y.notes[w] || '')}</td>`).join('')}</tr></tbody></table>
-      <div class="pr-dim" style="margin-top:6px">Green = starts in your best lineup · faded = bench · BYE / OUT = unavailable that week (the number shown is what he would score). Opponent is the NFL matchup behind that projection. Returns use the return weeks set in the race view.</div></div></div>`;
+      <div class="pr-dim" style="margin-top:6px">Filled colored badge = starts in your best lineup that week (with the slot he fills); gray = bench; dashed BYE / OUT = unavailable (the number shown is what he would score). Opponent is the NFL matchup behind that projection. Returns use the return weeks set in the race view.</div></div></div>`;
   }
 
   // Week-15 first round: most likely opponents for you and the most likely pairings overall.
@@ -5595,6 +5596,9 @@ async function computeOutlook(lg) {
 
   // Healthy baseline per player: average of his positive projections over the last six weeks. The feed zeroes
   // players who are out, so this is what a player returning from injury is assumed to score.
+  // Which slot each starter fills: positional slots first, anything beyond them is a flex.
+  const slotMap = st => { const cap = {}, used = {}, out = {}; (rp || []).forEach(x => { cap[x] = (cap[x] || 0) + 1; });
+    st.forEach(p => { used[p.pos] = (used[p.pos] || 0) + 1; out[p.pid] = used[p.pos] <= (cap[p.pos] || 0) ? p.pos : 'FLEX'; }); return out; };
   const whyRaw = {};                                  // your lineup, byes and outs for each week (for the "why" table)
   const baseline = {}, bCnt = {};
   for (let bw = Math.max(1, firstWk - 6); bw < firstWk; bw++) {
@@ -5631,7 +5635,7 @@ async function computeOutlook(lg) {
       const st = outlookBestLineup(r.players, rp, proj, w === startWk,
         { excl: new Set(r.taxi || []), playing, ref: lastKnown, week: w, startWk: firstWk, baseline, ...(liveCtx || {}) });
       dist[r.roster_id] = outlookDist(st, w);
-      if (r.roster_id === mine.roster_id) whyRaw[w] = { pts: Object.fromEntries((r.players || []).map(pid => [pid, proj[pid]])), start: new Set(st.map(p => p.pid)), byeAll: st.byeAll || [], irAll: st.irAll || [], total: st.reduce((a, p) => a + (p.actual != null ? p.actual : p.proj), 0), opp: sched?.opp || {}, est };
+      if (r.roster_id === mine.roster_id) whyRaw[w] = { pts: Object.fromEntries((r.players || []).map(pid => [pid, proj[pid]])), start: new Set(st.map(p => p.pid)), slot: slotMap(st), byeAll: st.byeAll || [], irAll: st.irAll || [], total: st.reduce((a, p) => a + (p.actual != null ? p.actual : p.proj), 0), opp: sched?.opp || {}, est };
       Object.assign(wkEntry(r.roster_id, w), { mean: dist[r.roster_id].mean, byeOut: st.byeOut || [], irOut: st.irOut || [] });
       if (r.roster_id === mine.roster_id) { myBye = st.byeOut || []; myIr = st.irOut || []; }
     });
@@ -5909,7 +5913,7 @@ async function computeOutlook(lg) {
           if (best) st.push(best);
         });
         d[r.roster_id] = outlookDist(st, w);
-        if (r.roster_id === mine.roster_id) whyRaw[w] = { pts: Object.fromEntries((r.players || []).map(pid => [pid, pj[pid]])), start: new Set(st.map(p => p.pid)), byeAll: st.byeAll || [], irAll: st.irAll || [], total: st.reduce((a, p) => a + p.proj, 0), opp: sc?.opp || {}, est: w === pwk ? est15 : true };
+        if (r.roster_id === mine.roster_id) whyRaw[w] = { pts: Object.fromEntries((r.players || []).map(pid => [pid, pj[pid]])), start: new Set(st.map(p => p.pid)), slot: slotMap(st), byeAll: st.byeAll || [], irAll: st.irAll || [], total: st.reduce((a, p) => a + p.proj, 0), opp: sc?.opp || {}, est: w === pwk ? est15 : true };
         // Labelled lineup for the head-to-head view: positional slots first, anything beyond them is a flex.
         const cap = {}; (rp || []).forEach(x => { cap[x] = (cap[x] || 0) + 1; });
         const used = {}, ord = { QB: 0, RB: 1, WR: 2, TE: 3, FLEX: 4, K: 5, DEF: 6 };
@@ -5981,10 +5985,10 @@ async function computeOutlook(lg) {
         const R = whyRaw[w], raw = R.pts[pid], base = baseline[pid] || lastKnown[pid] || 0;
         const v = raw != null && raw > 0 ? raw : base;
         const st = R.start.has(pid) ? 'start' : R.irAll.includes(pid) ? 'out' : R.byeAll.includes(pid) ? 'bye' : 'bench';
-        cells[w] = { v: Math.round(v * 10) / 10, st, opp: R.opp[lockTeamOfPid(pid)] || null };
-        best = Math.max(best, v); if (st === 'start' || (st !== 'bench' && v >= 5)) show = true;
+        cells[w] = { v: Math.round(v * 10) / 10, st, opp: R.opp[lockTeamOfPid(pid)] || null, slot: null };
+        best = Math.max(best, v); cells[w].slot = R.slot[pid] || null;
       });
-      if (show) rows.push({ pid, pos, name: sleeperFullName(pid, sleeperById[pid]) || pid, team: lockTeamOfPid(pid), best, cells });
+      rows.push({ pid, pos, name: sleeperFullName(pid, sleeperById[pid]) || pid, team: lockTeamOfPid(pid), best, cells });
     });
     rows.sort((a, b) => POS[a.pos] - POS[b.pos] || b.best - a.best);
     const notes = {};                                  // what changed since the previous column
