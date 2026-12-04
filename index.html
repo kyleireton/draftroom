@@ -3953,6 +3953,114 @@ function rcRet(pid, v) {
   rebuildSummaryBar('ls'); rebuildSummaryBar('ws'); renderLeagueDetail();
 }
 
+// ── Defense streaming: every unrostered defense, projected for a chosen week under THIS league's scoring ──
+// Points allowed come from each team's season scoring and its opponent's (Sleeper's weekly figure is a flat placeholder),
+// yards allowed from Sleeper's matchup-aware projection, everything else from the projected stat line. Availability is
+// re-read from the live rosters every time this loads or Refresh is pressed, and a defense that has just been dropped is flagged.
+let _defWk = null, _teamScoring = null;
+const _defCache = {};                                   // lid:week -> { at, rows }
+function _bracketExpect(ss, mean, sd, re, integer) {
+  const br = [];
+  Object.keys(ss).forEach(k => {
+    const m = re.exec(k); if (!m || !Number(ss[k])) return;
+    br.push({ lo: Number(m[1]), hi: m[3] ? Infinity : (m[2] != null ? Number(m[2]) : Number(m[1])), w: Number(ss[k]) });
+  });
+  if (!br.length || !isFinite(mean)) return 0;
+  br.sort((a, b) => a.lo - b.lo);
+  return br.reduce((pts, b, i) => {
+    const lo = integer ? b.lo - 0.5 : (i === 0 ? -Infinity : b.lo);
+    const hi = integer ? (isFinite(b.hi) ? b.hi + 0.5 : Infinity) : (br[i + 1] ? br[i + 1].lo : Infinity);
+    return pts + b.w * ((hi === Infinity ? 1 : normalCdf((hi - mean) / sd)) - (lo === -Infinity ? 0 : normalCdf((lo - mean) / sd)));
+  }, 0);
+}
+async function fetchTeamScoring() {                     // ESPN standings: points for / against per game, all 32 teams
+  if (_teamScoring && Date.now() - _teamScoring.at < 6 * 3600e3) return _teamScoring;
+  const map = {};
+  try {
+    const d = await fetch('https://site.api.espn.com/apis/v2/sports/football/nfl/standings?season=' + (weeklyNflYear || new Date().getFullYear())).then(r => r.json());
+    const walk = o => {
+      if (Array.isArray(o)) return o.forEach(walk);
+      if (!o || typeof o !== 'object') return;
+      if (o.team?.abbreviation && Array.isArray(o.stats)) {
+        const g = n => Number(o.stats.find(x => x.name === n)?.value);
+        const gp = g('gamesPlayed') || (g('wins') + g('losses') + (g('ties') || 0));
+        if (gp > 0 && isFinite(g('pointsFor'))) map[toSleeperAbbr(o.team.abbreviation)] = { pf: g('pointsFor') / gp, pa: g('pointsAgainst') / gp };
+      }
+      Object.values(o).forEach(walk);
+    };
+    walk(d);
+  } catch(_) {}
+  const vals = Object.values(map);
+  const lg = vals.length ? vals.reduce((a, v) => a + v.pf, 0) / vals.length : 23;
+  _teamScoring = { at: Date.now(), map, lg, n: vals.length };
+  return _teamScoring;
+}
+async function computeDefStream(lg, week, rostered) {
+  const season = weeklyNflYear || new Date().getFullYear();
+  const scoringKey = lg.scoring_settings?.rec === 1 ? 'pts_ppr' : lg.scoring_settings?.rec === 0.5 ? 'pts_half_ppr' : 'pts_std';
+  await fetchWeekProjections(season, week, scoringKey, lg);        // fills the raw stat cache for that week
+  const raw = _rawProjCache[`${season}:${week}`]?.stats || {};
+  const ko = await fetchWeekKickoffs(week, season).catch(() => null);
+  const ts = await fetchTeamScoring(), ss = lg.scoring_settings;
+  const rows = [];
+  Object.keys(raw).forEach(pid => {
+    if (_sleeperRawPlayers?.[pid]?.position !== 'DEF') return;
+    const team = toSleeperAbbr(pid), opp = ko?.opp?.[team];
+    if (!opp) return;                                                  // on bye
+    const st = { ...raw[pid] };
+    Object.keys(st).forEach(k => { if (/^(pts_allow_|yds_allow_)/.test(k)) delete st[k]; });
+    const comp = scoreStatsForLeague(lg, pid, st) || 0;
+    const me = ts.map[team], op = ts.map[opp];
+    const pa = ts.lg + 0.5 * ((op?.pf ?? ts.lg) - ts.lg) + 0.5 * ((me?.pa ?? ts.lg) - ts.lg);
+    let yds = Number(raw[pid].yds_allow), ydsFix = false;
+    if (!(yds >= 180 && yds <= 520)) { yds = 345; ydsFix = true; }     // feed glitch (e.g. 82 yards): use a league-typical value
+    const pts = comp + _bracketExpect(ss, pa, 9.5, /^pts_allow_(\d+)(?:_(\d+)|(p))?$/, true) + _bracketExpect(ss, yds, 80, /^yds_allow_(\d+)(?:_(\d+)|(p))?$/, false);
+    rows.push({ pid, team, opp, pts: Math.round(pts * 10) / 10, pa: Math.round(pa * 10) / 10, yds: Math.round(yds), ydsFix, opPF: op ? Math.round(op.pf * 10) / 10 : null });
+  });
+  return { rows: rows.sort((a, b) => b.pts - a.pts), missing: 32 - ts.n };
+}
+function _defSnapDiff(lid, now) {                                      // defenses that were rostered at the last check and are free now
+  const key = 'dr_def_snap_' + lid; let prev = null;
+  try { prev = JSON.parse(localStorage.getItem(key) || 'null'); } catch(_) {}
+  try { localStorage.setItem(key, JSON.stringify([...now])); } catch(_) {}
+  return prev ? prev.filter(x => !now.has(x)) : [];
+}
+async function renderDefStream(lg, o, force) {
+  const el = document.getElementById('def-stream'); if (!el) return;
+  const lid = lg.league_id;
+  const fb = leagueMyRosterId;
+  try {
+    if (force) { Object.keys(_defCache).forEach(k => delete _defCache[k]); _teamScoring = null; }
+    // Live rosters on every load: who holds which defense right now.
+    const rosters = await fetch(`https://api.sleeper.app/v1/league/${lid}/rosters`).then(r => r.json());
+    leagueRosters = rosters;
+    const held = {}; rosters.forEach(r => (r.players || []).forEach(p => { if (_sleeperRawPlayers?.[p]?.position === 'DEF') held[toSleeperAbbr(p)] = r.roster_id; }));
+    const dropped = _defSnapDiff(lid, new Set(Object.keys(held)));
+    const wk0 = (await resolveNflWeek()).week, last = o.title?.champWk || (o.title?.pwk ? o.title.pwk + 2 : wk0);
+    const weeks = []; for (let w = wk0; w <= last; w++) weeks.push(w);
+    if (_defWk == null || !weeks.includes(_defWk)) _defWk = (o.title?.pwk && weeks.includes(o.title.pwk)) ? o.title.pwk : weeks[0];
+    const w = _defWk, ck = lid + ':' + w;
+    if (!_defCache[ck] || Date.now() - _defCache[ck].at > 10 * 60e3) _defCache[ck] = { at: Date.now(), ...(await computeDefStream(lg, w, held)) };
+    const { rows, missing } = _defCache[ck];
+    const mine = rows.find(r => held[r.team] === fb);
+    const free = rows.filter(r => held[r.team] == null);
+    const users = Object.fromEntries((leagueUsers || []).map(u => [u.user_id, u.display_name]));
+    const best = free[0], d = (a, b) => (a - b >= 0 ? '+' : '') + (a - b).toFixed(1);
+    const nm = pid => escHtml(sleeperFullName(pid, sleeperById[pid]) || pid);
+    const line = (r, tag) => `<tr${tag === 'mine' ? ' class="mine"' : ''}><td style="text-align:left">${nm(r.pid)}${tag === 'mine' ? ' <span class="pr-lead">YOURS</span>' : ''}${dropped.includes(r.team) ? ' <span class="pr-lead" style="background:#f59e0b">JUST DROPPED</span>' : ''}</td><td>${escHtml(r.opp)}</td><td><b>${r.pts.toFixed(1)}</b></td><td>${mine && tag !== 'mine' ? d(r.pts, mine.pts) : ''}</td><td class="pr-dim" title="Estimated points allowed${r.ydsFix ? ' · yards allowed replaced: bad feed value' : ''}">${r.pa.toFixed(0)} pts · ${r.yds} yds${r.ydsFix ? '*' : ''}</td></tr>`;
+    const pills = weeks.map(x => `<button class="ldw-tbtn${x === w ? ' active' : ''}" onclick="_defWk=${x};renderDefStream(leagueMeta,_outlookCache[leagueMeta.league_id])">Wk ${x}${o.title && x >= o.title.pwk ? ' ★' : ''}</button>`).join('');
+    el.innerHTML = `<div class="pr-title" style="font-size:13px">Defense streaming <span class="pr-dim">· ${free.length} unrostered, projected under this league's scoring</span>
+        <button class="ldw-tbtn" style="float:right" onclick="renderDefStream(leagueMeta,_outlookCache[leagueMeta.league_id],true)">↻ Refresh rosters</button></div>
+      <div style="margin:6px 0">${pills}</div>
+      ${dropped.length ? `<div class="pr-dim" style="color:#f59e0b;margin-bottom:4px">Newly available since your last check: ${dropped.map(x => escHtml(x)).join(', ')}</div>` : ''}
+      ${best && mine ? `<div class="pr-dim" style="margin-bottom:6px">${best.pts > mine.pts ? `Best add: <b>${nm(best.pid)}</b> (${d(best.pts, mine.pts)} vs yours)` : 'Your defense is already the best available this week.'}</div>` : ''}
+      <table style="width:100%;font-size:12px;border-collapse:collapse"><thead><tr><th style="text-align:left">Defense</th><th>Opp</th><th>Proj</th><th>vs yours</th><th>Matchup</th></tr></thead><tbody>
+        ${mine ? line(mine, 'mine') : ''}${free.slice(0, 10).map(r => line(r, 'free')).join('')}</tbody></table>
+      ${missing > 0 ? `<div class="pr-dim" style="margin-top:4px">Scoring data missing for ${missing} team(s): league average used.</div>` : ''}
+      <div class="pr-dim" style="margin-top:6px">Defenses on bye are left out. Projection = projected sacks, turnovers, touchdowns and return yards (punt and kick) plus the expected value of this league's points-allowed and yards-allowed brackets. * = bad feed value replaced.</div>`;
+  } catch(e) { el.innerHTML = `<div class="pr-dim">Defense streaming unavailable: ${escHtml(e.message)}</div>`; }
+}
+
 // ── Playoff race: every team's projected finish, from the same simulation as the summary table ──
 function renderLeagueDetailRace() {
   const bn = document.getElementById('ldw-banner');
@@ -4182,9 +4290,10 @@ function renderLeagueDetailRace() {
     <table class="pr-table">
       <thead><tr><th>Seed</th><th style="text-align:left">Team</th><th>Now</th><th title="Expected wins from the remaining games: the sum of the weekly percentages">Exp. wins left</th><th title="Current record plus expected wins">Projected final</th><th title="Chance of finishing in the playoff field, from 3,000 simulated finishes">Playoffs</th>${divHead}<th title="Likely best to worst finish (10th to 90th percentile)">Range</th>${head}</tr></thead>
       <tbody>${rows}</tbody>
-    </table>${divPanel}${r1Panel}${titlePanel}${worstPanel ? `<div class="pr-panels">${worstPanel}</div>` : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
+    </table>${divPanel}${r1Panel}${titlePanel}${(leagueMeta.roster_positions || []).includes('DEF') ? '<div class="pr-panels"><div class="pr-panel" id="def-stream" style="grid-column:1/-1">Loading defenses…</div></div>' : ''}${worstPanel ? `<div class="pr-panels">${worstPanel}</div>` : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
     <div class="pr-foot">Projected final = current record + the sum of each week's win probability. Seeds rank teams on projected whole wins (the rounded record shown), then head-to-head, then points for${o.hasDiv ? ', with division winners guaranteed a spot' : ''}. The exp. wins decimal under each record is shown for reference only and is not used for seeding. Playoff odds, bye odds and ranges come from 3,000 simulated finishes. Every team is assumed to start its best projected lineup, with byes and IR excluded.${o.anyEst ? ' * = projections not yet published for that week; latest known values used.' : ''}</div>
   </div>`;
+  if (document.getElementById('def-stream')) renderDefStream(leagueMeta, o);
 }
 
 function renderLeagueDetail() {
@@ -6132,6 +6241,7 @@ function refreshSleeperRosters(mode) {
   allLeaguesCache = {};
   Object.keys(_outlookCache).forEach(k => delete _outlookCache[k]);
   Object.keys(_outlookMatchCache).forEach(k => delete _outlookMatchCache[k]);
+  Object.keys(_defCache).forEach(k => delete _defCache[k]); _teamScoring = null;   // defense streaming re-reads rosters and scoring
   // A sync must reach every input: projections, league-scored projections, NFL schedule and game states.
   [_projCache, _rawProjCache, _leagueProjCache, _weekKoCache].forEach(c => Object.keys(c).forEach(k => delete c[k]));
   try { localStorage.removeItem(KICKOFF_LS_KEY); } catch(_) {}
@@ -6677,6 +6787,9 @@ function scoreStatsForLeague(lg, pid, stats) {
   if (!ss || !stats) return null;
   const pos = _sleeperRawPlayers?.[pid]?.position;
   const isDef = pos === 'DEF' || pos === 'DST', isK = pos === 'K';   // DEF: the feed's pts_allow_* / yds_allow_* bracket flags score against the league's own brackets, like Sleeper's app
+  // The feed's def_pr_yd is really kick + punt return yards together (def_kr_yd + pr_yd), which double counts the kick
+  // returns and inflates every defense by ~4 points here. The true punt-return yardage is pr_yd.
+  if (isDef && stats.pr_yd != null) stats = { ...stats, def_pr_yd: stats.pr_yd };
   let pts = 0, used = 0;
   Object.keys(stats).forEach(k => {
     if (_SCORE_SKIP.test(k) && !/^pts_allow_/.test(k)) return;   // pts_allow_* are bracket flags, not totals
