@@ -4217,8 +4217,15 @@ function renderLeagueDetailRace() {
     const slotChip = s => { const col = s === 'FLEX' ? '#a855f7' : (POS_CHIP_COLOR[s] || '#374151'); return `<span style="display:inline-block;min-width:38px;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;color:#fff;background:${col}55;border:1px solid ${col}">${s}</span>`; };
     const pctBadge = p => { if (p == null) return ''; const h = winProbHue(p); return `<span style="display:inline-block;padding:2px 8px;border-radius:5px;font-weight:800;background:hsl(${h},55%,22%);border:1px solid hsl(${h},60%,36%);color:hsl(${h},75%,82%)">${Math.round(p * 100)}%</span>`; };
     const f1 = v => v == null ? '–' : v.toFixed(1);
-    const opps = o.r1.opps.map(x => `<div class="pr-divrow"><b>${nm(x.id)}</b>${x.projected ? ' <span class="pr-lead">PROJECTED</span>' : ''}<span class="pr-divp">${pc(x.p)} in sims</span>`
-      + `<div class="pr-dim">${x.win == null ? 'No projection yet' : `You win ${pctBadge(x.win)} · projected ${f1(x.me)}–${f1(x.them)}`}</div></div>`).join('');
+    const posCol = { QB: '#ef4444', RB: '#22c55e', WR: '#3b82f6', TE: '#f59e0b', K: '#94a3b8', DEF: '#a855f7' };
+    const oppCard = x => {
+      const top = (x.theirLU || []).filter(p => p.pos !== 'K' && p.pos !== 'DEF').slice().sort((p, q) => q.proj - p.proj).slice(0, 5);
+      const pl = top.map(p => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0"><span><span style="color:${posCol[p.pos] || '#94a3b8'};font-weight:800">${p.pos}</span> ${escHtml(p.name)} <span class="pr-dim">${escHtml(p.team || '')}</span></span><span><b>${p.proj.toFixed(1)}</b> <span class="pr-dim">${p.opp ? 'vs ' + escHtml(p.opp) : 'no game'}</span></span></div>`).join('');
+      return `<div class="pr-divrow"><b>${nm(x.id)}</b>${x.projected ? ' <span class="pr-lead">PROJECTED</span>' : ''}<span class="pr-divp">${pc(x.p)} in sims</span>`
+        + `<div class="pr-dim">${x.win == null ? 'No projection yet' : `You win ${pctBadge(x.win)} · projected ${f1(x.me)}–${f1(x.them)}`}</div>${pl ? `<div style="margin-top:4px"><div class="pr-dim" style="font-size:10px">Best projected players (league scoring) and NFL matchup</div>${pl}</div>` : ''}</div>`;
+    };
+    const opps = o.r1.opps.slice(0, 2).map(oppCard).join('');
+    const others = o.r1.opps.slice(2).map(x => `${nm(x.id)} ${pc(x.p)}`).join(' · ');
     // Head-to-head lineups for your most likely opponent.
     const h2hTbl = x => {
       if (!x.myLU || !x.theirLU) return '';
@@ -4240,8 +4247,8 @@ function renderLeagueDetailRace() {
         <tr><td style="text-align:right;padding-top:6px">${pctBadge(x.win)}</td><td class="pr-dim" style="text-align:center">Win %</td><td style="padding-top:6px">${pctBadge(x.win == null ? null : 1 - x.win)}</td></tr></tbody></table></div>`;
     };
     const lineups = o.r1.opps.slice(0, 1).map(h2hTbl).join('');
-    r1Panel = `<div class="pr-panels"><div class="pr-panel"><div class="pr-title" style="font-size:13px">Your most likely week-15 opponent</div>
-      <div class="pr-dim" style="margin-bottom:6px">Share of 3,000 simulated finishes where you play the team, given that you are in the round (not on a bye). Seeds ${o.byes + 1}–${o.nPlayoff} play: highest remaining seed vs lowest. The PROJECTED opponent comes from the projected seeds; the % is how often the simulations produce that matchup.</div>${opps || '<div class="pr-dim">No first-round game in most simulations.</div>'}</div></div>${lineups ? `<div class="pr-panels">${lineups}</div>` : ''}`;
+    r1Panel = `<div class="pr-panels"><div class="pr-panel"><div class="pr-title" style="font-size:13px">Your two most likely week-15 opponents</div>
+      <div class="pr-dim" style="margin-bottom:6px">Share of 3,000 simulated finishes where you play the team, given that you are in the round (not on a bye). Seeds ${o.byes + 1}–${o.nPlayoff} play: highest remaining seed vs lowest. The PROJECTED opponent comes from the projected seeds; the % is how often the simulations produce that matchup.</div>${opps || '<div class="pr-dim">No first-round game in most simulations.</div>'}${others ? `<div class="pr-dim" style="margin-top:6px">Also possible: ${others}</div>` : ''}</div>${lineups || ''}</div>`;
   }
 
   // Lineup assumptions: injured players on your roster and the week each is assumed back.
@@ -4260,10 +4267,11 @@ function renderLeagueDetailRace() {
 
   grid.innerHTML = `<div class="pr-wrap">
     <div class="pr-title">Playoff race <span class="pr-dim">· top ${o.nPlayoff} of ${o.nTeams} qualify${o.byes > 0 ? ` · top ${o.byes} get a week-15 bye` : ''}${o.median ? ' · median league: each week counts two games' : ''}${o.lockedWk ? ` · week ${o.lockedWk} final and counted` : ''}</span></div>
+    ${r1Panel}
     <table class="pr-table">
       <thead><tr><th>Seed</th><th style="text-align:left">Team</th><th>Now</th><th title="Expected wins from the remaining games: the sum of the weekly percentages">Exp. wins left</th><th title="Current record plus expected wins">Projected final</th><th title="Chance of finishing in the playoff field, from 3,000 simulated finishes">Playoffs</th>${divHead}<th title="Likely best to worst finish (10th to 90th percentile)">Range</th>${head}</tr></thead>
       <tbody>${rows}</tbody>
-    </table>${divPanel}${r1Panel}${titlePanel}${whyPanel}${(leagueMeta.roster_positions || []).includes('DEF') ? '<div class="pr-panels"><div class="pr-panel" id="def-stream" style="grid-column:1/-1">Loading defenses…</div></div>' : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
+    </table>${divPanel}${titlePanel}${whyPanel}${(leagueMeta.roster_positions || []).includes('DEF') ? '<div class="pr-panels"><div class="pr-panel" id="def-stream" style="grid-column:1/-1">Loading defenses…</div></div>' : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
     <div class="pr-foot">Projected final = current record + the sum of each week's win probability. Seeds rank teams on projected whole wins (the rounded record shown), then head-to-head, then points for${o.hasDiv ? ', with division winners guaranteed a spot' : ''}. The exp. wins decimal under each record is shown for reference only and is not used for seeding. Playoff odds, bye odds and ranges come from 3,000 simulated finishes. Every team is assumed to start its best projected lineup, with byes and IR excluded.${o.anyEst ? ' * = projections not yet published for that week; latest known values used.' : ''}</div>
   </div>`;
   if (document.getElementById('def-stream')) renderDefStream(leagueMeta, o);
@@ -5337,7 +5345,7 @@ let _retWeeks = (() => { try { return JSON.parse(localStorage.getItem('dr_ret_we
 const outlookStatus = pid => String(_sleeperRawPlayers?.[pid]?.injury_status || '').toUpperCase();
 // Default return week by status, capped for players expected back by the playoffs (override per player in the race view).
 const OUTLOOK_SEASON_OUT = new Set(['Tyler Shough', 'Drake Maye']);   // ruled out for the season: never in projected lineups
-const OUTLOOK_BACK_BY = { 'Brock Bowers': 14, 'Bhayshul Tuten': 15 };   // news-based return weeks (exact)
+const OUTLOOK_BACK_BY = { 'Brock Bowers': 14, 'Bhayshul Tuten': 15, 'Tyrone Tracy Jr.': 14 };   // news-based return weeks (exact)
 function outlookDefaultRet(pid, start) {
   const wk = OUTLOOK_BACK_BY[sleeperFullName(pid, sleeperById[pid])];
   return wk != null && OUTLOOK_MISS[outlookStatus(pid)] ? wk : start + (OUTLOOK_MISS[outlookStatus(pid)] || 0);
@@ -5920,7 +5928,7 @@ async function computeOutlook(lg) {
         d[r.roster_id].lineup = st.map(p => {
           used[p.pos] = (used[p.pos] || 0) + 1;
           const slot = used[p.pos] <= (cap[p.pos] || 0) ? p.pos : 'FLEX';
-          return { slot, pos: p.pos, name: (sleeperFullName(p.pid, sleeperById[p.pid]) || p.pid) + (p.fa ? ' (waiver)' : ''), proj: p.proj };
+          const nt = p.pos === 'DEF' ? p.pid : lockTeamOfPid(p.pid); return { slot, pos: p.pos, name: (sleeperFullName(p.pid, sleeperById[p.pid]) || p.pid) + (p.fa ? ' (waiver)' : ''), proj: p.proj, team: nt || '', opp: (sc?.opp && nt && sc.opp[nt]) || null };
         }).sort((a, b) => (ord[a.slot] - ord[b.slot]) || (b.proj - a.proj));
       });
 
