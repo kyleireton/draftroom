@@ -4251,6 +4251,29 @@ function renderLeagueDetailRace() {
     r1Panel = tbls[0] ? `<div class="pr-panels" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px">${tbls.join('')}</div>${others ? `<div class="pr-dim" style="margin:6px 0 10px">Also possible: ${others}</div>` : ''}` : '';
   }
 
+  // Week-15 optimizer: free agents who would improve your lineup.
+  let optPanel = '';
+  if (o.opt && o.r1) {
+    const op = o.opt, opp = o.r1.opps[0], pcol = { QB: '#ef4444', RB: '#22c55e', WR: '#3b82f6', TE: '#f59e0b', DEF: '#a855f7' };
+    const base = opp && opp.win != null ? opp.win : null;
+    const winNew = g => (opp && opp.sd > 0 && g != null) ? normalCdf((opp.me + g - opp.them) / opp.sd) : null;
+    const pill = x => `<span style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:800;background:${x.opp ? '#334155' : '#3f1d1d'};border:1px solid ${x.opp ? '#64748b' : '#7f1d1d'};color:${x.opp ? '#f1f5f9' : '#fca5a5'}">${x.opp ? 'vs ' + escHtml(x.opp) : 'BYE'}</span>`;
+    const row = x => {
+      const w2 = winNew(x.gain), d = w2 != null && base != null ? Math.round((w2 - base) * 100) : null;
+      const gain = x.gain == null ? '<span class="pr-dim">bench</span>' : `<b style="color:${x.gain > 0.05 ? '#4ade80' : '#94a3b8'}">${x.gain > 0 ? '+' : ''}${x.gain.toFixed(1)}</b>`;
+      return `<tr style="border-top:1px solid #1e2530"><td style="text-align:left"><span style="color:${pcol[x.pos]};font-weight:800">${x.pos}</span> ${escHtml(x.name)} <span class="pr-dim">${escHtml(x.team)}</span>${pill(x)}</td><td>${x.proj.toFixed(1)}</td><td class="pr-dim" style="text-align:left">${x.replaces ? 'over ' + escHtml(x.replaces) : '—'}</td><td>${gain}</td><td>${d != null && x.gain > 0.05 ? `<b>${Math.round(base * 100)}% → ${Math.round(w2 * 100)}%</b> <span class="pr-dim">(+${d})</span>` : '<span class="pr-dim">—</span>'}</td></tr>`;
+    };
+    const sec = (t, rows, empty) => `<tr><td colspan="5" style="text-align:left;padding-top:8px;font-weight:700;color:#cbd5e1">${t}</td></tr>${rows.length ? rows.map(row).join('') : `<tr><td colspan="5" class="pr-dim" style="text-align:left">${empty}</td></tr>`}`;
+    const defBetter = op.defs.filter(x => x.gain != null ? x.gain > 0.05 : true);
+    optPanel = `<div class="pr-panels"><div class="pr-panel" style="grid-column:1/-1"><div class="pr-title" style="font-size:13px">Week ${op.wk} optimizer <span class="pr-dim">· available free agents who would start in your best lineup</span></div>
+      <table style="width:100%;font-size:12px;border-collapse:collapse"><thead><tr><th style="text-align:left">Available player</th><th>Proj</th><th style="text-align:left">Takes the place of</th><th>Lineup gain</th><th>Win % vs ${opp ? escHtml(opp.id != null ? (o.teams.find(t => t.id === opp.id)?.name || '') : '') : 'opponent'}</th></tr></thead><tbody>
+      ${sec('Flex / RB / WR / TE', op.skill, 'No available RB, WR or TE would start over your current lineup.')}
+      ${sec(`Defense <span class="pr-dim" style="font-weight:400">· yours: ${op.myDef ? escHtml(op.myDef.name) + ' ' + op.myDef.proj.toFixed(1) + (op.myDef.fa ? ' (none rostered: best waiver assumed)' : '') : 'none'}</span>`, defBetter, 'No available defense projects above yours.')}
+      ${sec(`Quarterback <span class="pr-dim" style="font-weight:400">· yours: ${op.myQb.map(q => escHtml(q.name) + ' ' + q.proj.toFixed(1)).join(', ') || 'none'}</span>`, op.qbs, 'No quarterback available.')}
+      </tbody></table>
+      <div class="pr-dim" style="margin-top:6px">Gain = change in your projected week-${op.wk} lineup total with this player added (league scoring, byes and injuries applied). Win % uses your most likely opponent. Kickers are not included. You would need to drop someone to make room, and waiver priority or FAAB can decide whether you actually get him.</div></div></div>`;
+  }
+
   // Lineup assumptions: injured players on your roster and the week each is assumed back.
   let injPanel = '';
   if (o.injured?.length) {
@@ -4270,7 +4293,7 @@ function renderLeagueDetailRace() {
     <table class="pr-table">
       <thead><tr><th>Seed</th><th style="text-align:left">Team</th><th>Now</th><th title="Expected wins from the remaining games: the sum of the weekly percentages">Exp. wins left</th><th title="Current record plus expected wins">Projected final</th><th title="Chance of finishing in the playoff field, from 3,000 simulated finishes">Playoffs</th>${divHead}<th title="Likely best to worst finish (10th to 90th percentile)">Range</th>${head}${po15 ? `<th class="pr-wk" title="First playoff week: your win chance vs your most likely opponent if you are in the game">Wk ${po15.w} ★</th>` : ''}</tr></thead>
       <tbody>${rows}</tbody>
-    </table>${r1Panel}${divPanel}${titlePanel}${whyPanel}${(leagueMeta.roster_positions || []).includes('DEF') ? '<div class="pr-panels"><div class="pr-panel" id="def-stream" style="grid-column:1/-1">Loading defenses…</div></div>' : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
+    </table>${r1Panel}${optPanel}${divPanel}${titlePanel}${whyPanel}${(leagueMeta.roster_positions || []).includes('DEF') ? '<div class="pr-panels"><div class="pr-panel" id="def-stream" style="grid-column:1/-1">Loading defenses…</div></div>' : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
     <div class="pr-foot">Projected final = current record + the sum of each week's win probability. Seeds rank teams on projected whole wins (the rounded record shown), then head-to-head, then points for${o.hasDiv ? ', with division winners guaranteed a spot' : ''}. The exp. wins decimal under each record is shown for reference only and is not used for seeding. Playoff odds, bye odds and ranges come from 3,000 simulated finishes. Every team is assumed to start its best projected lineup, with byes and IR excluded.${o.anyEst ? ' * = projections not yet published for that week; latest known values used.' : ''}</div>
   </div>`;
   if (document.getElementById('def-stream')) renderDefStream(leagueMeta, o);
@@ -5898,7 +5921,7 @@ async function computeOutlook(lg) {
   const nRounds = Math.max(1, Math.ceil(Math.log2(Math.max(2, nPlayoff))));
   const champWk = pwk + nRounds - 1;
   const rosteredAll = new Set(rosters.flatMap(r => r.players || []));
-  const dW = {}; let est15 = false;
+  const dW = {}; let est15 = false; let optRaw = null;
   for (let w = pwk; w <= champWk; w++) {
     const d = dW[w] = {};
     try {
@@ -5929,6 +5952,38 @@ async function computeOutlook(lg) {
           const slot = used[p.pos] <= (cap[p.pos] || 0) ? p.pos : 'FLEX';
           const nt = p.pos === 'DEF' ? p.pid : lockTeamOfPid(p.pid); return { slot, pos: p.pos, name: (sleeperFullName(p.pid, sleeperById[p.pid]) || p.pid) + (p.fa ? ' (waiver)' : ''), proj: p.proj, team: nt || '', opp: (sc?.opp && nt && sc.opp[nt]) || null };
         }).sort((a, b) => (ord[a.slot] - ord[b.slot]) || (b.proj - a.proj));
+        if (r.roster_id === mine.roster_id && w === pwk) {
+          try {
+            const lopts = { excl: new Set(r.taxi || []), playing: pl, ref: lastKnown, week: w, startWk: firstWk, baseline };
+            const tot = L => L.reduce((a, p) => a + p.proj, 0);
+            const raw0 = outlookBestLineup(r.players, rp, pj, false, lopts), rawIds = new Set(raw0.map(p => p.pid)), rawTot = tot(raw0);
+            const myDef = st.find(p => p.pos === 'DEF'), myQb = st.filter(p => p.pos === 'QB');
+            const by = { QB: [], SK: [], DEF: [] };
+            Object.keys(pj).forEach(pid => {
+              if (rosteredAll.has(pid) || !(pj[pid] > 0)) return;
+              const pos = _sleeperRawPlayers?.[pid]?.position;
+              if (pos === 'QB') by.QB.push(pid); else if (pos === 'RB' || pos === 'WR' || pos === 'TE') by.SK.push(pid); else if (pos === 'DEF') by.DEF.push(pid);
+            });
+            const top = (a, n) => a.sort((x, y) => pj[y] - pj[x]).slice(0, n);
+            const mk = (pid, pos, gain, rep) => { const team = pos === 'DEF' ? pid : lockTeamOfPid(pid);
+              return { pid, pos, name: sleeperFullName(pid, sleeperById[pid]) || pid, team: team || '', opp: (sc?.opp && team && sc.opp[team]) || null, proj: pj[pid], gain, replaces: rep }; };
+            const rows = [];
+            top(by.SK, 14).forEach(pid => {
+              const ns = outlookBestLineup([...r.players, pid], rp, pj, false, lopts);
+              if (!ns.some(p => p.pid === pid)) return;
+              const g = tot(ns) - rawTot, ids = new Set(ns.map(p => p.pid));
+              const out = raw0.find(p => !ids.has(p.pid));
+              if (g > 0.05) rows.push(mk(pid, _sleeperRawPlayers[pid].position, g, out ? (sleeperFullName(out.pid, sleeperById[out.pid]) || out.pid) : null));
+            });
+            const defs = top(by.DEF, 3).map(pid => mk(pid, 'DEF', myDef ? pj[pid] - myDef.proj : null, myDef ? (sleeperFullName(myDef.pid, sleeperById[myDef.pid]) || myDef.pid) + (myDef.fa ? ' (assumed waiver pickup)' : '') : null));
+            const qbs = top(by.QB, 2).map(pid => {
+              const ns = outlookBestLineup([...r.players, pid], rp, pj, false, lopts);
+              const starts = ns.some(p => p.pid === pid), out = raw0.find(p => !new Set(ns.map(q => q.pid)).has(p.pid));
+              return mk(pid, 'QB', starts ? tot(ns) - rawTot : null, starts && out ? (sleeperFullName(out.pid, sleeperById[out.pid]) || out.pid) : null);
+            });
+            optRaw = { wk: w, skill: rows.sort((a, b) => b.gain - a.gain).slice(0, 6), defs, qbs, myQb: myQb.map(p => ({ name: sleeperFullName(p.pid, sleeperById[p.pid]) || p.pid, proj: p.proj })), myDef: myDef ? { name: sleeperFullName(myDef.pid, sleeperById[myDef.pid]) || myDef.pid, proj: myDef.proj, fa: !!myDef.fa } : null };
+          } catch (_) {}
+        }
       });
 
     } catch(_) {}
@@ -6022,7 +6077,7 @@ async function computeOutlook(lg) {
     startWk: firstWk, lockedWk,
     injured: (mine.players || []).filter(pid => (OUTLOOK_MISS[outlookStatus(pid)] || _retWeeks[pid] != null) && (baseline[pid] || lastKnown[pid] || 0) >= 5)
       .map(pid => ({ pid, name: sleeperFullName(pid, sleeperById[pid]) || pid, status: outlookStatus(pid), def: outlookDefaultRet(pid, startWk) })),
-    teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hBase : null, pf: pfProj, title, po, why,
+    teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hBase : null, pf: pfProj, title, po, why, opt: optRaw,
     r1: {
       wk: pwk, est: est15,
       // Projected bracket from the displayed seeds: best remaining seed plays the worst (3v6, 4v5 with two byes).
@@ -6032,7 +6087,7 @@ async function computeOutlook(lg) {
         const all = Object.entries(oppCnt).map(([id, n]) => ({ id: +id, p: n / OUTLOOK_SIMS })).sort((a, b) => b.p - a.p);
         const pr = (() => { for (let k = 0; byes + k < nPlayoff - 1 - k; k++) { const h = ranked[byes + k], l = ranked[nPlayoff - 1 - k]; if (h === mine.roster_id) return l; if (l === mine.roster_id) return h; } return null; })();
         const list = pr != null ? [{ id: pr, p: oppCnt[pr] ? oppCnt[pr] / OUTLOOK_SIMS : 0, projected: true }, ...all.filter(x => x.id !== pr)] : all;
-        return list.slice(0, 5).map((x, i) => ({ ...x, win: winP(mine.roster_id, x.id), me: d15[mine.roster_id]?.mean, them: d15[x.id]?.mean,
+        return list.slice(0, 5).map((x, i) => ({ ...x, sd: Math.sqrt((d15[mine.roster_id]?.sd || 0) ** 2 + (d15[x.id]?.sd || 0) ** 2), win: winP(mine.roster_id, x.id), me: d15[mine.roster_id]?.mean, them: d15[x.id]?.mean,
           ...(i < 2 ? { myLU: d15[mine.roster_id]?.lineup, theirLU: d15[x.id]?.lineup } : {}) }));
       })(),
       pairs: Object.entries(pairCnt).map(([k, n]) => { const [h, l] = k.split('|').map(Number); return { h, l, p: n / OUTLOOK_SIMS, win: winP(h, l), hm: d15[h]?.mean, lm: d15[l]?.mean }; })
