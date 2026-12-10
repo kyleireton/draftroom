@@ -4164,6 +4164,14 @@ function renderLeagueDetailRace() {
         return expected ? `${rel}, so ${tag}.`
                         : `${rel}, but ranks ${inSpot ? 'ahead' : 'behind'} on the simulated finish (${outlookPctText(t.pWild)} vs ${outlookPctText(u.pWild)} wildcard odds).`;
       }
+      // Three or more teams on the same projected record: rank on each team's straight record against the other tied teams.
+      const grp = o.teams.filter(q => projRec(q).w === a.w);
+      if (grp.length >= 3) {
+        const rec3 = q => { let w = 0, l = 0; grp.forEach(z => { if (z !== q) { w += o.h2h?.[q.id]?.[z.id] || 0; l += o.h2h?.[z.id]?.[q.id] || 0; } }); return { w, l }; };
+        const r3 = rec3(t), pfd = Math.round((o.pf?.[t.id] || 0) - (o.pf?.[u.id] || 0));
+        const all = grp.slice().sort((x, y) => x.seed - y.seed).map(q => `${q.name} ${fmtRec(rec3(q).w, rec3(q).l)}`).join(', ');
+        return `${grp.length}-way tie at ${fmtRec(a.w, a.l)}. Ranked on straight record against the other tied teams (wins and losses added up across the group): ${all}. This team is ${fmtRec(r3.w, r3.l)}${(rec3(t).w === rec3(u).w && rec3(t).l === rec3(u).l) ? `, level with ${u.name}, so points for decides (${pfd >= 0 ? pfd + ' ahead' : -pfd + ' behind'})` : ''}. The constitution only names head-to-head, so the commissioner can rule on a multi-team tie.`;
+      }
       // Same projected record: the tiebreakers decide.
       const h = o.h2h?.[t.id]?.[u.id] || 0, hb = o.h2h?.[u.id]?.[t.id] || 0;
       const pfDiff = Math.round((o.pf?.[t.id] || 0) - (o.pf?.[u.id] || 0));
@@ -5868,10 +5876,14 @@ async function computeOutlook(lg) {
   // (head-to-head, then points for); in divisional leagues division winners are guaranteed a spot first.
   // Playoff odds and ranges still come from the simulations.
   const pw = {}; ids.forEach(id => { pw[id] = Math.round(total[id].curW + Math.round(total[id].exp * 10) / 10); });
-  const projOverall = outlookOrder(ids, pw, {}, h2hBase, pfProj);
+  // Remaining head-to-head meetings between the tied teams count too: the favourite in each is assumed to win it.
+  const projFut = {};
+  ids.forEach(a => Object.values(teamWk[a] || {}).forEach(x => { if (x.oppId != null && x.p != null && x.p > 0.5) projFut[a + '|' + x.oppId] = (projFut[a + '|' + x.oppId] || 0) + 1; }));
+  const h2hProj = {}; ids.forEach(a => { h2hProj[a] = {}; ids.forEach(b => { if (a !== b) h2hProj[a][b] = (h2hBase[a][b] || 0) + (projFut[a + '|' + b] || 0); }); });
+  const projOverall = outlookOrder(ids, pw, projFut, h2hBase, pfProj);
   let ranked = projOverall;
   if (hasDiv) {
-    const wSet = new Set(divisions.map(d => outlookOrder(d.ids, pw, {}, h2hBase, pfProj)[0]));
+    const wSet = new Set(divisions.map(d => outlookOrder(d.ids, pw, projFut, h2hBase, pfProj)[0]));
     let spots = nPlayoff - wSet.size;
     const field = projOverall.filter(id => wSet.has(id) || (spots-- > 0));
     const fSet = new Set(field);
@@ -6077,7 +6089,7 @@ async function computeOutlook(lg) {
     startWk: firstWk, lockedWk,
     injured: (mine.players || []).filter(pid => (OUTLOOK_MISS[outlookStatus(pid)] || _retWeeks[pid] != null) && (baseline[pid] || lastKnown[pid] || 0) >= 5)
       .map(pid => ({ pid, name: sleeperFullName(pid, sleeperById[pid]) || pid, status: outlookStatus(pid), def: outlookDefaultRet(pid, startWk) })),
-    teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hBase : null, pf: pfProj, title, po, why, opt: optRaw,
+    teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hProj : null, pf: pfProj, title, po, why, opt: optRaw,
     r1: {
       wk: pwk, est: est15,
       // Projected bracket from the displayed seeds: best remaining seed plays the worst (3v6, 4v5 with two byes).
