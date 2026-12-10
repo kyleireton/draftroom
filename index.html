@@ -5875,7 +5875,7 @@ async function computeOutlook(lg) {
   // Displayed seed: ranked on projected WHOLE wins (a partial win can't happen), with the real tiebreakers
   // (head-to-head, then points for); in divisional leagues division winners are guaranteed a spot first.
   // Playoff odds and ranges still come from the simulations.
-  const pw = {}; ids.forEach(id => { pw[id] = Math.round(total[id].curW + Math.round(total[id].exp * 10) / 10); });
+  const pw = {}; ids.forEach(id => { pw[id] = Math.round(total[id].curW + total[id].exp); });
   // Remaining head-to-head meetings between the tied teams count too: the favourite in each is assumed to win it.
   const projFut = {};
   ids.forEach(a => Object.values(teamWk[a] || {}).forEach(x => { if (x.oppId != null && x.p != null && x.p > 0.5) projFut[a + '|' + x.oppId] = (projFut[a + '|' + x.oppId] || 0) + 1; }));
@@ -5917,8 +5917,8 @@ async function computeOutlook(lg) {
     return {
       id, name: nameOf(id), user: userOf(id), mine: id === mine.roster_id, seed: seedOf[id], seedLo: st.lo, seedHi: st.hi,
       prob: st.prob, byeProb: st.byeProb, cur: { w: t.curW, l: t.curL }, likely: t.likely, games: t.games,
-      exp: Math.round(t.exp * 10) / 10,
-      finalW: t.curW + Math.round(t.exp * 10) / 10, finalL: t.curL + (t.games - Math.round(t.exp * 10) / 10), weeks: wk,
+      exp: Math.round(t.exp * 100) / 100,
+      finalW: t.curW + t.exp, finalL: t.curL + (t.games - t.exp), weeks: wk,
       divName: divName[id] || null, divRank: divRank[id] || null, pDiv,
       pWild: hasDiv ? Math.max(0, st.prob - pDiv) : null, tie: tie[id] || null,
     };
@@ -6109,7 +6109,7 @@ async function computeOutlook(lg) {
     at: Date.now(), startWk: firstWk, lockedWk, median, bestBall, nTeams: ids.length, nPlayoff, prob, tier: outlookTier(seed, prob, nPlayoff),
     cur: { w: me.curW, l: me.curL }, likely: me.likely, exp: me.exp, gamesLeft,
     // Whole-number projected record: current wins + expected wins, rounded (.5 and up rounds up).
-    projW: Math.round(me.curW + Math.round(me.exp * 10) / 10), projL: Math.round(me.curW + me.curL + gamesLeft) - Math.round(me.curW + Math.round(me.exp * 10) / 10),
+    projW: Math.round(me.curW + me.exp), projL: Math.round(me.curW + me.curL + gamesLeft) - Math.round(me.curW + me.exp),
     live: weeks.some(x => x.live),
     seed, seedLo, seedHi, byes, byeProb, weeks, anyEst: weeks.some(x => x.est), noGames: !weeks.length,
   };
