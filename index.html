@@ -4077,18 +4077,21 @@ function renderLeagueDetailRace() {
 
   const weekNums = o.weeks.map(x => x.w);
   const flags = o.weekFlags || {};
-  const head = weekNums.map(w => `<th class="pr-wk" title="${flags[w]?.est ? 'Projections for this week are not published yet: latest known values used. ' : ''}${flags[w]?.live ? 'Games in progress: played players count at their actual score. ' : ''}">Wk ${w}${flags[w]?.est ? '*' : ''}${flags[w]?.live ? ' ●' : ''}</th>`).join('');
-  const po15 = (o.po && o.po[0]) || null;
-  const po15Cell = t => {
-    if (!po15 || !t.mine) return `<td class="pr-wk"><span class="po-box none pr-box"><b>—</b><i>${t.mine ? '' : 'you only'}</i></span></td>`;
-    if (po15.pBye >= 0.995 || po15.pWin == null) return `<td class="pr-wk"><span class="po-box none pr-box"><b>BYE</b><i>${Math.round(po15.pBye * 100)}%</i></span></td>`;
-    const h = winProbHue(po15.pWin), opp = po15.opp || '?', short = opp.length > 11 ? opp.slice(0, 10) + '…' : opp;
-    const tip = `Week ${po15.w}: ${Math.round(po15.pWin * 100)}% to beat ${opp} (if you are in the game)\nYou are in the game in ${Math.round(po15.pPlay * 100)}% of simulations; bye in ${Math.round(po15.pBye * 100)}%`;
-    return `<td class="pr-wk"><span class="po-box pr-box" title="${escHtml(tip)}" style="background:hsl(${h},55%,22%);border-color:hsl(${h},60%,36%);color:hsl(${h},75%,82%)"><b>${Math.round(po15.pWin * 100)}%</b><i>vs ${escHtml(short)}</i><i>${Math.round(po15.pPlay * 100)}% in game${po15.pBye >= 0.05 ? ' · ' + Math.round(po15.pBye * 100) + '% bye' : ''}</i></span></td>`;
+  const regSet = new Set(weekNums), poByW = Object.fromEntries((o.po || []).map(p => [p.w, p]));
+  // Rolling window: the next four unfinished weeks (a week drops off on the Tuesday after it is played); weeks after the regular season are your playoff path.
+  const cols = [...weekNums, ...(o.po || []).map(p => p.w).filter(w => !regSet.has(w))].slice(0, 4);
+  const poCell = (t, p) => {
+    if (!p || !t.mine) return `<td class="pr-wk"><span class="po-box none pr-box"><b>—</b><i>${t.mine ? '' : 'you only'}</i></span></td>`;
+    if (p.pBye >= 0.995 || p.pWin == null) return `<td class="pr-wk"><span class="po-box none pr-box"><b>${p.pBye >= 0.995 ? 'BYE' : '—'}</b><i>${Math.round(p.pBye * 100)}%</i></span></td>`;
+    const h = winProbHue(p.pWin), opp = p.opp || '?', short = opp.length > 11 ? opp.slice(0, 10) + '…' : opp;
+    const tip = `Week ${p.w}: ${Math.round(p.pWin * 100)}% to beat ${opp} (if you are in the game)\nYou are in the game in ${Math.round(p.pPlay * 100)}% of simulations; bye in ${Math.round(p.pBye * 100)}%`;
+    return `<td class="pr-wk"><span class="po-box pr-box" title="${escHtml(tip)}" style="background:hsl(${h},55%,22%);border-color:hsl(${h},60%,36%);color:hsl(${h},75%,82%)"><b>${Math.round(p.pWin * 100)}%</b><i>vs ${escHtml(short)}</i><i>${Math.round(p.pPlay * 100)}% in game${p.pBye >= 0.05 ? ' · ' + Math.round(p.pBye * 100) + '% bye' : ''}</i></span></td>`;
   };
+  const head = cols.map(w => !regSet.has(w) ? `<th class="pr-wk" title="Playoff week: your win chance vs your most likely opponent if you are in the game">Wk ${w} ★</th>` : `<th class="pr-wk" title="${flags[w]?.est ? 'Projections for this week are not published yet: latest known values used. ' : ''}${flags[w]?.live ? 'Games in progress: played players count at their actual score. ' : ''}">Wk ${w}${flags[w]?.est ? '*' : ''}${flags[w]?.live ? ' ●' : ''}</th>`).join('');
   const rows = o.teams.map(t => {
     const byW = Object.fromEntries(t.weeks.map(x => [x.w, x]));
-    const cells = weekNums.map(w => {
+    const cells = cols.map(w => {
+      if (!regSet.has(w)) return poCell(t, poByW[w]);
       const x = byW[w];
       if (!x || x.p == null) return `<td class="pr-wk"><span class="po-box none pr-box"><b>—</b><i>no game</i></span></td>`;
       const h = winProbHue(x.p), pct = Math.round(x.p * 100);
@@ -4116,7 +4119,6 @@ function renderLeagueDetailRace() {
       <td class="pr-num" title="Chance of making the playoffs without winning the division">${outlookPctText(t.pWild)}</td>` : ''}
       <td class="pr-num pr-dim">${range}</td>
       ${cells}
-      ${po15 ? po15Cell(t) : ''}
     </tr>`;
   }).join('');
   const divHead = o.hasDiv ? `<th>Division</th><th title="Chance of winning the division (a guaranteed playoff spot)">Div title</th><th title="Chance of making the playoffs as a wildcard">Wildcard</th>` : '';
@@ -4299,7 +4301,7 @@ function renderLeagueDetailRace() {
   grid.innerHTML = `<div class="pr-wrap">
     <div class="pr-title">Playoff race <span class="pr-dim">· top ${o.nPlayoff} of ${o.nTeams} qualify${o.byes > 0 ? ` · top ${o.byes} get a week-15 bye` : ''}${o.median ? ' · median league: each week counts two games' : ''}${o.lockedWk ? ` · week ${o.lockedWk} final and counted` : ''}</span></div>
     <table class="pr-table">
-      <thead><tr><th>Seed</th><th style="text-align:left">Team</th><th>Now</th><th title="Expected wins from the remaining games: the sum of the weekly percentages">Exp. wins left</th><th title="Current record plus expected wins">Projected final</th><th title="Chance of finishing in the playoff field, from 3,000 simulated finishes">Playoffs</th>${divHead}<th title="Likely best to worst finish (10th to 90th percentile)">Range</th>${head}${po15 ? `<th class="pr-wk" title="First playoff week: your win chance vs your most likely opponent if you are in the game">Wk ${po15.w} ★</th>` : ''}</tr></thead>
+      <thead><tr><th>Seed</th><th style="text-align:left">Team</th><th>Now</th><th title="Expected wins from the remaining games: the sum of the weekly percentages">Exp. wins left</th><th title="Current record plus expected wins">Projected final</th><th title="Chance of finishing in the playoff field, from 3,000 simulated finishes">Playoffs</th>${divHead}<th title="Likely best to worst finish (10th to 90th percentile)">Range</th>${head}</tr></thead>
       <tbody>${rows}</tbody>
     </table>${r1Panel}${optPanel}${divPanel}${titlePanel}${whyPanel}${(leagueMeta.roster_positions || []).includes('DEF') ? '<div class="pr-panels"><div class="pr-panel" id="def-stream" style="grid-column:1/-1">Loading defenses…</div></div>' : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
     <div class="pr-foot">Projected final = current record + the sum of each week's win probability. Seeds rank teams on projected whole wins (the rounded record shown), then head-to-head, then points for${o.hasDiv ? ', with division winners guaranteed a spot' : ''}. The exp. wins decimal under each record is shown for reference only and is not used for seeding. Playoff odds, bye odds and ranges come from 3,000 simulated finishes. Every team is assumed to start its best projected lineup, with byes and IR excluded.${o.anyEst ? ' * = projections not yet published for that week; latest known values used.' : ''}</div>
