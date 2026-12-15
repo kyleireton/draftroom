@@ -4077,11 +4077,13 @@ function renderLeagueDetailRace() {
 
   const weekNums = o.weeks.map(x => x.w);
   const flags = o.weekFlags || {};
+  const mineT = o.teams.find(t => t.mine), projBye = !!(mineT && o.byes > 0 && mineT.seed <= o.byes);
   const regSet = new Set(weekNums), poByW = Object.fromEntries((o.po || []).map(p => [p.w, p]));
   // Rolling window: the next four unfinished weeks (a week drops off on the Tuesday after it is played); weeks after the regular season are your playoff path.
   const cols = [...weekNums, ...(o.po || []).map(p => p.w).filter(w => !regSet.has(w))].slice(0, 4);
   const poCell = (t, p) => {
     if (!p || !t.mine) return `<td class="pr-wk"><span class="po-box none pr-box"><b>—</b><i>${t.mine ? '' : 'you only'}</i></span></td>`;
+    if (projBye && p.w === o.r1?.wk) return `<td class="pr-wk"><span class="po-box none pr-box" title="Projected seed #${mineT.seed}: first-round bye. You get one in ${Math.round(p.pBye * 100)}% of simulations."><b>BYE</b><i>seed #${mineT.seed}</i><i>${Math.round(p.pBye * 100)}% in sims</i></span></td>`;
     if (p.pBye >= 0.995 || p.pWin == null) return `<td class="pr-wk"><span class="po-box none pr-box"><b>${p.pBye >= 0.995 ? 'BYE' : '—'}</b><i>${Math.round(p.pBye * 100)}%</i></span></td>`;
     const h = winProbHue(p.pWin), opp = p.opp || '?', short = opp.length > 11 ? opp.slice(0, 10) + '…' : opp;
     const tip = `Week ${p.w}: ${Math.round(p.pWin * 100)}% to beat ${opp} (if you are in the game)\nYou are in the game in ${Math.round(p.pPlay * 100)}% of simulations; bye in ${Math.round(p.pBye * 100)}%`;
@@ -4229,7 +4231,7 @@ function renderLeagueDetailRace() {
 
   // Week-15 first round: most likely opponents for you and the most likely pairings overall.
   let r1Panel = '';
-  if (o.r1 && o.nPlayoff > o.byes) {
+  if (o.r1 && o.nPlayoff > o.byes && !projBye) {
     const tm = Object.fromEntries(o.teams.map(t => [t.id, t]));
     const nm = id => { const t = tm[id]; return t ? `${escHtml(t.name)}${t.user && t.user !== t.name ? ` <span class="pr-dim">@${escHtml(t.user)}</span>` : ''}` : id; };
     const pc = p => outlookPctText(p);
@@ -4261,9 +4263,10 @@ function renderLeagueDetailRace() {
     r1Panel = tbls[0] ? `<div class="pr-panels" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px">${tbls.join('')}</div>${others ? `<div class="pr-dim" style="margin:6px 0 10px">Also possible: ${others}</div>` : ''}` : '';
   }
 
+  if (projBye && o.r1) r1Panel = `<div class="pr-panels"><div class="pr-panel" style="grid-column:1/-1"><div class="pr-title" style="font-size:13px">Week ${o.r1.wk}: projected first-round bye <span class="pr-dim">· seed #${mineT.seed}</span></div><div class="pr-dim">No week-${o.r1.wk} matchup to preview while you hold a top-${o.byes} seed. You play in ${Math.round((o.po?.[0]?.pPlay || 0) * 100)}% of simulations; if the seed slips, the matchup and optimizer reappear.</div></div></div>`;
   // Week-15 optimizer: free agents who would improve your lineup.
   let optPanel = '';
-  if (o.opt && o.r1) {
+  if (o.opt && o.r1 && !projBye) {
     const op = o.opt, opp = o.r1.opps[0], pcol = { QB: '#ef4444', RB: '#22c55e', WR: '#3b82f6', TE: '#f59e0b', DEF: '#a855f7' };
     const base = opp && opp.win != null ? opp.win : null;
     const winNew = g => (opp && opp.sd > 0 && g != null) ? normalCdf((opp.me + g - opp.them) / opp.sd) : null;
@@ -6199,9 +6202,10 @@ function buildOutlookCell(lg) {
     return winProbBox(x.pWin, top, sub, lines.join('\n'));
   };
   // Rolling window: the next 3 weeks from the first unfinished one, regular season then playoff rounds, nothing past the title game.
+  const mineT = (o.teams || []).find(t => t.mine), projBye = !!(mineT && o.byes > 0 && mineT.seed <= o.byes);
   const poBox = x => {
     const lab = `Wk${x.w}★`;
-    if (x.pBye > 0.5) return winProbBox(null, '—', lab + ' bye', `Week ${x.w}: first-round bye in ${outlookPctText(x.pBye)} of simulations`);
+    if (x.pBye > 0.5 || (projBye && x.w === o.title?.pwk)) return winProbBox(null, '—', lab + ' bye', `Week ${x.w}: projected first-round bye (seed #${mineT?.seed}); you get one in ${outlookPctText(x.pBye)} of simulations`);
     if (x.pPlay < 0.05 || x.opp == null) return winProbBox(null, '—', lab, `Week ${x.w}: you reach this round in only ${outlookPctText(x.pPlay)} of simulations`);
     const first = x.w === o.title?.pwk;
     const lines = [`Week ${x.w} (playoffs): ${Math.round(x.pWin * 100)}% to beat ${x.opp}`,
