@@ -4174,6 +4174,20 @@ function renderLeagueDetailRace() {
         const hw3 = (x, y) => o.h2h?.[x]?.[y] || 0, ids3 = grp.map(q => q.id), sw = outlookSweep(ids3, hw3);
         const nmOf = id => grp.find(q => q.id === id)?.name;
         const pfList = grp.slice().sort((x, y) => (o.pf?.[y.id] || 0) - (o.pf?.[x.id] || 0)).map(q => `${q.name} ${Math.round(o.pf?.[q.id] || 0)}`).join(', ');
+        if (o.manual && grp.every(q => o.manual.includes(q.id))) return `${grp.length}-way tie at ${fmtRec(a.w, a.l)}. League ruling: seeded ${o.manual.map(id => grp.find(q => q.id === id)?.name).filter(Boolean).join(', then ')}, overriding the tiebreaker procedure.`;
+        if (o.tieRule === 'record') {
+          const hw4 = (x, y) => o.h2h?.[x]?.[y] || 0, rem = grp.slice(), order = [];
+          const pcOf = (m, set) => { let w = 0, l = 0; set.forEach(z => { if (z !== m) { w += hw4(m.id, z.id); l += hw4(z.id, m.id); } }); return { w, l, p: w + l ? w / (w + l) : 0.5 }; };
+          const parts = [];
+          let left = rem.slice();
+          while (left.length > 1) {
+            const sc = left.map(m => ({ m, ...pcOf(m, left) })).sort((x, y) => y.p - x.p);
+            if (sc[0].p === sc[1].p) { parts.push(`${left.map(q => q.name).join(' / ')} level, so points for decides`); break; }
+            parts.push(`${sc[0].m.name} ${fmtRec(sc[0].w, sc[0].l)} against ${left.length === grp.length ? 'the other tied teams' : left.filter(z => z !== sc[0].m).map(z => z.name).join(' and ')} is seated #${order.length + 1}`);
+            order.push(sc[0].m); left = left.filter(z => z !== sc[0].m);
+          }
+          return `${grp.length}-way tie at ${fmtRec(a.w, a.l)}. League ruling: best record against the other tied teams is seated first, then the rest are re-seeded. ${parts.join('; ')}.`;
+        }
         const how = sw.top != null ? `${nmOf(sw.top)} beat every other tied team, so is seated first and the rest are re-seeded.`
                   : sw.bottom != null ? `${nmOf(sw.bottom)} lost to every other tied team, so is seated last and the rest are re-seeded.`
                   : `No team swept or was swept by the others, so head-to-head is not used and season points for decides: ${pfList}.`;
@@ -5509,6 +5523,13 @@ function outlookSweep(grp, hw) {
 // Standard fantasy tiebreakers. Two tied teams: head-to-head if one has the better result, else season points for.
 // Three or more: head-to-head only for a clean sweep (a team that beat all the others is seated first, one that lost
 // to all of them goes last, then the rest are re-seeded the same way); otherwise season points for.
+// League rulings that override the tiebreaker procedure: roster ids in the order they are seeded when tied with each other.
+// Salmon Street: Travis (6), then Kai (11), then Stephen (2).
+const OUTLOOK_MANUAL_ORDER = {};
+// League rulings on how a tie of three or more is broken: 'record' = best record against the other tied teams is seated first, then the rest are re-seeded.
+const OUTLOOK_TIE_RULE = { '1384280995540246528': 'record' };
+let _outlookRule = null;
+let _outlookManual = null;
 function outlookOrder(idList, wins, fut, h2h, pf) {
   const sorted = [...idList].sort((x, y) => wins[y] - wins[x]);
   const out = [];
@@ -5523,12 +5544,26 @@ function outlookOrder(idList, wins, fut, h2h, pf) {
         const [a, b] = g, d = hw(a, b) - hw(b, a);
         return d > 0 ? [a, b] : d < 0 ? [b, a] : (pf[a] >= pf[b] ? [a, b] : [b, a]);
       }
+      if (_outlookRule === 'record') {
+        const pc = {}; g.forEach(m => { let w = 0, l = 0; g.forEach(o => { if (o !== m) { w += hw(m, o); l += hw(o, m); } }); pc[m] = w + l ? w / (w + l) : 0.5; });
+        const best = Math.max(...g.map(m => pc[m])), tops = g.filter(m => pc[m] === best);
+        if (tops.length === 1) return [tops[0], ...resolve(g.filter(x => x !== tops[0]))];
+        return g.slice().sort((x, y) => pf[y] - pf[x]);
+      }
       const sw = outlookSweep(g, hw);
       if (sw.top != null) return [sw.top, ...resolve(g.filter(x => x !== sw.top))];
       if (sw.bottom != null) return [...resolve(g.filter(x => x !== sw.bottom)), sw.bottom];
       return g.slice().sort((x, y) => pf[y] - pf[x]);
     };
-    out.push(...resolve(grp));
+    let res = resolve(grp);
+    if (_outlookManual) {                      // league ruling: tied teams named in it keep the ruled order among themselves
+      const slots = res.map((id, k) => _outlookManual.includes(id) ? k : -1).filter(k => k >= 0);
+      if (slots.length > 1) {
+        const ruled = res.filter(id => _outlookManual.includes(id)).sort((a, b) => _outlookManual.indexOf(a) - _outlookManual.indexOf(b));
+        res = res.slice(); slots.forEach((k, n) => { res[k] = ruled[n]; });
+      }
+    }
+    out.push(...res);
     i = j + 1;
   }
   return out;
@@ -5549,6 +5584,8 @@ async function computeOutlook(lg) {
   await ensureSleeperDb();
   const myUid = await ensureMySleeperUserId();
   const lid = lg.league_id, ss = lg.settings || {};
+  _outlookRule = OUTLOOK_TIE_RULE[lid] || null;
+  _outlookManual = OUTLOOK_MANUAL_ORDER[lid] || null;
   const bestBall = ss.best_ball === 1;   // Sleeper auto-starts the optimal lineup: exactly what outlookBestLineup models
   const [rosters, users] = await Promise.all([
     fetch(`https://api.sleeper.app/v1/league/${lid}/rosters`).then(r => r.json()),
@@ -5760,6 +5797,9 @@ async function computeOutlook(lg) {
   const byes = pow2 - nPlayoff;          // 6 teams -> 2 byes, 7 -> 1, 4 or 8 -> none
   const divWinCnt = {}; ids.forEach(id => { divWinCnt[id] = 0; });
   const pairCnt = {}, oppCnt = {}, allOrders = [];
+  _outlookRule = OUTLOOK_TIE_RULE[lid] || null;
+  _outlookManual = OUTLOOK_MANUAL_ORDER[lid] || null;      // re-set here: other leagues may have run while this one awaited
+  const manualOrder = _outlookManual;
   const pfProj = {}; ids.forEach(id => { pfProj[id] = total[id].pf; });
   // One simulated finish. forceLoseId: every game (and median game) of that team is a loss, which is
   // how the worst case below is run. Returns the playoff order (qualifiers first, seeded) and division winners.
@@ -6108,7 +6148,7 @@ async function computeOutlook(lg) {
     startWk: firstWk, lockedWk,
     injured: (mine.players || []).filter(pid => (OUTLOOK_MISS[outlookStatus(pid)] || _retWeeks[pid] != null) && (baseline[pid] || lastKnown[pid] || 0) >= 5)
       .map(pid => ({ pid, name: sleeperFullName(pid, sleeperById[pid]) || pid, status: outlookStatus(pid), def: outlookDefaultRet(pid, startWk) })),
-    teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hProj : null, pf: pfProj, title, po, why, opt: optRaw,
+    teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hProj : null, pf: pfProj, title, po, why, opt: optRaw, manual: manualOrder, tieRule: OUTLOOK_TIE_RULE[lid] || null,
     r1: {
       wk: pwk, est: est15,
       // Projected bracket from the displayed seeds: best remaining seed plays the worst (3v6, 4v5 with two byes).
