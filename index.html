@@ -4246,6 +4246,19 @@ function renderLeagueDetailRace() {
       <div class="pr-dim" style="margin-top:6px">Filled colored badge = starts in your best lineup that week (with the slot he fills); gray = bench; dashed BYE / OUT = unavailable (the number shown is what he would score). Opponent is the NFL matchup behind that projection. Returns use the return weeks set in the race view.</div></div></div>`;
   }
 
+  // Seeding under the NFL's tiebreaker rules (one conference, the league's divisions).
+  let nflPanel = '';
+  if (o.nfl) {
+    const n = o.nfl, nmN = id => escHtml(n.names[id] || id);
+    const mySeed = Object.fromEntries(o.teams.map(t => [t.id, t.seed]));
+    const rowN = x => `<tr style="border-top:1px solid #1e2530"><td style="text-align:center"><b>${x.seed}</b></td><td style="text-align:left">${nmN(x.id)}${o.teams.find(t => t.id === x.id)?.mine ? ' <span class="pr-you">you</span>' : ''}</td><td>${x.w}-${x.l}${x.t ? '-' + x.t : ''}</td><td style="text-align:left" class="pr-dim">${x.winner ? '<b style="color:#e6b422">Division winner</b> · ' : 'Wild card · '}${escHtml(x.div)}</td><td>${mySeed[x.id] != null && mySeed[x.id] !== x.seed ? `<span style="color:#fbbf24">#${mySeed[x.id]} in the table above</span>` : '<span class="pr-dim">same</span>'}</td></tr>`;
+    const logN = n.logs.map(l => `<div style="margin-top:8px"><b style="color:#cbd5e1">${escHtml(l.label)}</b>${l.lines.map(t => `<div class="pr-dim" style="margin-left:10px">• ${escHtml(t)}</div>`).join('')}</div>`).join('');
+    nflPanel = `<div class="pr-panels"><div class="pr-panel" style="grid-column:1/-1"><div class="pr-title" style="font-size:13px">Seeding under NFL tiebreaker rules <span class="pr-dim">· one conference, ${o.divisions.length} divisions${n.nProj ? ' · remaining games use the projected winner' : ' · final regular-season standings'}</span></div>
+      <table style="width:100%;font-size:12px;border-collapse:collapse"><thead><tr><th>Seed</th><th style="text-align:left">Team</th><th>Record</th><th style="text-align:left">Path</th><th>Compared with this league's seeding</th></tr></thead><tbody>${n.seeds.map(rowN).join('')}${n.out.map(x => `<tr style="border-top:1px solid #1e2530;opacity:.65"><td style="text-align:center">out</td><td style="text-align:left">${nmN(x.id)}</td><td>${x.w}-${x.l}${x.t ? '-' + x.t : ''}</td><td class="pr-dim" style="text-align:left">First team out</td><td></td></tr>`).join('')}</tbody></table>
+      <div class="pr-dim" style="margin-top:8px">Division winners take seeds 1 to ${o.divisions.length} in order of record, wild cards take the rest, and the top ${o.byes} seeds get byes. Ties: head-to-head, division record (division ties only), common games (minimum 4), strength of victory, strength of schedule, combined points scored and allowed rankings, net points in common games, net points in all games. A tie of three or more clubs uses a head-to-head sweep first; when one club is seated or only two remain, the process restarts with the two-club steps. Clubs from the same division in a wild-card tie are sorted by the division tiebreaker first. Conference record equals overall record here, net touchdowns are not tracked, and a final coin toss is replaced by season points for.</div>
+      ${logN ? `<div style="margin-top:6px"><b style="font-size:12px">How ties were broken</b>${logN}</div>` : ''}</div></div>`;
+  }
+
   // Week-15 first round: most likely opponents for you and the most likely pairings overall.
   let r1Panel = '';
   if (o.r1 && o.nPlayoff > o.byes && !projBye) {
@@ -4323,7 +4336,7 @@ function renderLeagueDetailRace() {
     <table class="pr-table">
       <thead><tr><th>Seed</th><th style="text-align:left">Team</th><th>Now</th><th title="Expected wins from the remaining games: the sum of the weekly percentages">Exp. wins left</th><th title="Current record plus expected wins">Projected final</th><th title="Chance of finishing in the playoff field, from 3,000 simulated finishes">Playoffs</th>${divHead}<th title="Likely best to worst finish (10th to 90th percentile)">Range</th>${head}</tr></thead>
       <tbody>${rows}</tbody>
-    </table>${r1Panel}${optPanel}${divPanel}${titlePanel}${whyPanel}${(leagueMeta.roster_positions || []).includes('DEF') ? '<div class="pr-panels"><div class="pr-panel" id="def-stream" style="grid-column:1/-1">Loading defenses…</div></div>' : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
+    </table>${nflPanel}${r1Panel}${optPanel}${divPanel}${titlePanel}${whyPanel}${(leagueMeta.roster_positions || []).includes('DEF') ? '<div class="pr-panels"><div class="pr-panel" id="def-stream" style="grid-column:1/-1">Loading defenses…</div></div>' : ''}${injPanel ? `<div class="pr-panels">${injPanel}</div>` : ''}
     <div class="pr-foot">Projected final = current record + the sum of each week's win probability. Seeds rank teams on projected whole wins (the rounded record shown), then head-to-head, then points for${o.hasDiv ? ', with division winners guaranteed a spot' : ''}. The exp. wins decimal under each record is shown for reference only and is not used for seeding. Playoff odds, bye odds and ranges come from 3,000 simulated finishes. Every team is assumed to start its best projected lineup, with byes and IR excluded.${o.anyEst ? ' * = projections not yet published for that week; latest known values used.' : ''}</div>
   </div>`;
   if (document.getElementById('def-stream')) renderDefStream(leagueMeta, o);
@@ -5580,6 +5593,99 @@ async function outlookPastMatchups(lid, week) {
   return rows;
 }
 
+// NFL tiebreaker seeding, one conference with several divisions. games: { a, b, pa, pb, proj?, winner? }
+function outlookNflSeeding(ids, divisions, games, nPlayoff, nameOf) {
+  const nm = id => nameOf(id), divOf = {};
+  divisions.forEach(d => d.ids.forEach(id => { divOf[id] = d.n; }));
+  const G = {}; ids.forEach(id => { G[id] = []; });
+  games.forEach(g => {
+    const win = g.proj ? g.winner : (g.pa > g.pb ? g.a : g.pb > g.pa ? g.b : null);
+    G[g.a].push({ opp: g.b, f: g.pa, ag: g.pb, r: win === g.a ? 1 : win == null ? 0.5 : 0 });
+    G[g.b].push({ opp: g.a, f: g.pb, ag: g.pa, r: win === g.b ? 1 : win == null ? 0.5 : 0 });
+  });
+  const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
+  const rec = id => { const n = G[id].length, w = sum(G[id], x => x.r); return { w, n, p: n ? w / n : 0 }; };
+  const PF = {}, PA = {}; ids.forEach(id => { PF[id] = sum(G[id], x => x.f); PA[id] = sum(G[id], x => x.ag); });
+  const rPF = {}, rPA = {};
+  [...ids].sort((x, y) => PF[y] - PF[x]).forEach((id, i) => { rPF[id] = i + 1; });
+  [...ids].sort((x, y) => PA[x] - PA[y]).forEach((id, i) => { rPA[id] = i + 1; });
+  const pct = rows => rows.length ? sum(rows, x => x.r) / rows.length : null;
+  const fmt = (r, n) => { const w = Math.floor(r), t = (r - w) ? 1 : 0; return `${w}-${n - w - t}${t ? '-' + t : ''}`; };
+  const commonRows = (m, c) => {
+    const others = c.filter(x => x !== m);
+    const sets = c.map(x => new Set(G[x].map(g => g.opp).filter(o => !c.includes(o))));
+    const com = [...sets[0]].filter(o => sets.every(s => s.has(o)));
+    return G[m].filter(g => com.includes(g.opp));
+  };
+  const comOK = c => c.every(m => commonRows(m, c).length >= 4);
+  const STEP = {
+    h2h: { name: 'Head-to-head', f: c => { const rows = m => G[m].filter(g => c.includes(g.opp)); if (c.every(m => !rows(m).length)) return null; const v = {}; c.forEach(m => { v[m] = pct(rows(m)); }); return { v, txt: m => { const r = rows(m); return fmt(sum(r, x => x.r), r.length); } }; } },
+    divrec: { name: 'Division record', f: c => { const v = {}, rr = m => G[m].filter(g => divOf[g.opp] === divOf[m]); c.forEach(m => { v[m] = pct(rr(m)); }); return { v, txt: m => fmt(sum(rr(m), x => x.r), rr(m).length) }; } },
+    common: { name: 'Common games', f: c => { if (!comOK(c)) return null; const v = {}; c.forEach(m => { v[m] = pct(commonRows(m, c)); }); return { v, txt: m => { const r = commonRows(m, c); return fmt(sum(r, x => x.r), r.length); } }; } },
+    sov: { name: 'Strength of victory', f: c => { const v = {}, sv = m => { const o = G[m].filter(g => g.r === 1).map(g => g.opp); const n = sum(o, x => rec(x).n); return n ? sum(o, x => rec(x).w) / n : 0; }; c.forEach(m => { v[m] = sv(m); }); return { v, txt: m => (v[m] * 100).toFixed(1) + '%' }; } },
+    sos: { name: 'Strength of schedule', f: c => { const v = {}, sv = m => { const o = G[m].map(g => g.opp); const n = sum(o, x => rec(x).n); return n ? sum(o, x => rec(x).w) / n : 0; }; c.forEach(m => { v[m] = sv(m); }); return { v, txt: m => (v[m] * 100).toFixed(1) + '%' }; } },
+    rank: { name: 'Combined points scored / allowed ranking', f: c => { const v = {}; c.forEach(m => { v[m] = -(rPF[m] + rPA[m]); }); return { v, txt: m => `ranks ${rPF[m]} + ${rPA[m]} = ${rPF[m] + rPA[m]}` }; } },
+    netc: { name: 'Net points in common games', f: c => { if (!comOK(c)) return null; const v = {}; c.forEach(m => { v[m] = sum(commonRows(m, c), x => x.f - x.ag); }); return { v, txt: m => (v[m] >= 0 ? '+' : '') + v[m].toFixed(1) }; } },
+    neta: { name: 'Net points in all games', f: c => { const v = {}; c.forEach(m => { v[m] = PF[m] - PA[m]; }); return { v, txt: m => (v[m] >= 0 ? '+' : '') + v[m].toFixed(1) }; } },
+  };
+  const sweep = { name: 'Head-to-head sweep', sweep: true };
+  const stepsFor = (kind, n) => kind === 'div' ? ['h2h', 'divrec', 'common', 'sov', 'sos', 'rank', 'netc', 'neta']
+    : [n === 2 ? 'h2h' : 'sweep', 'common', 'sov', 'sos', 'rank', 'netc', 'neta'];
+  let LOG = [];
+  const pickTop = (c, kind) => {
+    let cur = c.slice(), two = cur.length === 2, steps = stepsFor(kind, cur.length), idx = 0;
+    while (cur.length > 1 && idx < steps.length) {
+      const key = steps[idx];
+      if (key === 'sweep') {
+        const hw = (m, o) => { const r = G[m].filter(g => g.opp === o); return { w: sum(r, x => x.r), n: r.length }; };
+        const top = cur.find(m => cur.every(o => o === m || (hw(m, o).n > 0 && hw(m, o).w === hw(m, o).n)));
+        const bot = cur.find(m => cur.every(o => o === m || (hw(m, o).n > 0 && hw(m, o).w === 0)));
+        if (top != null) { LOG.push(`Head-to-head sweep: ${nm(top)} beat every other tied team, so it is seated first.`); cur = [top]; break; }
+        if (bot != null) { LOG.push(`Head-to-head sweep: ${nm(bot)} lost to every other tied team, so it is eliminated from this round.`); cur = cur.filter(x => x !== bot); if (cur.length === 2) { two = true; steps = stepsFor(kind, 2); idx = 0; continue; } }
+        idx++; continue;
+      }
+      const s = STEP[key], res = s.f(cur);
+      if (!res) { LOG.push(`${s.name}: not applicable (fewer than 4 common games or no games between them), skipped.`); idx++; continue; }
+      const best = Math.max(...cur.map(m => res.v[m])), keep = cur.filter(m => Math.abs(res.v[m] - best) < 1e-9);
+      if (keep.length === cur.length) { LOG.push(`${s.name}: ${cur.map(m => `${nm(m)} ${res.txt(m)}`).join(', ')}. Level, so the next step applies.`); idx++; continue; }
+      LOG.push(`${s.name}: ${cur.map(m => `${nm(m)} ${res.txt(m)}`).join(', ')}. ${keep.length === 1 ? nm(keep[0]) + ' is ahead' : keep.map(nm).join(' and ') + ' stay tied'}.`);
+      cur = keep;
+      if (cur.length === 2 && !two) { two = true; steps = stepsFor(kind, 2); idx = 0; continue; }
+      idx++;
+    }
+    if (cur.length > 1) { cur.sort((x, y) => PF[y] - PF[x]); LOG.push(`Still tied after every step: the NFL would use a coin toss. Season points for is used as a stand-in (${nm(cur[0])}).`); }
+    return cur[0];
+  };
+  const breakTie = (group, kind) => {
+    let rem = group.slice(); const out = [];
+    while (rem.length > 1) {
+      let cand = rem.slice();
+      if (kind === 'wild') {
+        const by = {}; cand.forEach(m => { (by[divOf[m]] ||= []).push(m); });
+        cand = Object.values(by).map(ms => { if (ms.length === 1) return ms[0]; LOG.push(`${ms.map(nm).join(' and ')} are in the same division, so the division tiebreaker picks one first.`); return pickTop(ms, 'div'); });
+      }
+      const top = cand.length === 1 ? cand[0] : pickTop(cand, kind === 'wild' ? 'wild' : 'div');
+      out.push(top); rem = rem.filter(x => x !== top);
+    }
+    return out.concat(rem);
+  };
+  const groupBy = (arr, key) => { const out = []; arr.forEach(x => { const l = out[out.length - 1]; if (l && Math.abs(key(l[0]) - key(x)) < 1e-9) l.push(x); else out.push([x]); }); return out; };
+  const byRec = arr => arr.slice().sort((x, y) => rec(y).p - rec(x).p);
+  const logs = [];
+  const tied = (grp, kind, label) => { LOG = []; const o = breakTie(grp, kind); logs.push({ label, lines: LOG, group: grp, order: o }); return o; };
+  const winners = divisions.map(d => {
+    const srt = byRec(d.ids), top = srt.filter(x => Math.abs(rec(x).p - rec(srt[0]).p) < 1e-9);
+    return top.length > 1 ? tied(top, 'div', `${d.name} title`)[0] : top[0];
+  });
+  const wOrd = [];
+  groupBy(byRec(winners), rec_ => rec(rec_).p).forEach(g => { if (g.length > 1) wOrd.push(...tied(g, 'wild', 'Division winners seeded')); else wOrd.push(g[0]); });
+  const pool = byRec(ids.filter(x => !winners.includes(x))), pOrd = [];
+  groupBy(pool, x => rec(x).p).forEach(g => { if (g.length > 1 && wOrd.length + pOrd.length < nPlayoff + 1) pOrd.push(...tied(g, 'wild', `Tied at ${fmt(rec(g[0]).w, rec(g[0]).n)} for a wild card`)); else pOrd.push(...g); });
+  const order = wOrd.concat(pOrd);
+  const mk = (id, i) => { const r = rec(id), w = Math.floor(r.w), t = r.w - w ? 1 : 0; return { id, seed: i + 1, winner: winners.includes(id), div: divisions.find(d => d.n === divOf[id])?.name || '', w, l: r.n - w - t, t }; };
+  return { seeds: order.slice(0, nPlayoff).map(mk), out: order.slice(nPlayoff, nPlayoff + 2).map((id, i) => mk(id, nPlayoff + i)), logs: logs.filter(l => l.group.some(g => order.indexOf(g) < nPlayoff + 1)) };
+}
+
 async function computeOutlook(lg) {
   await ensureSleeperDb();
   const myUid = await ensureMySleeperUserId();
@@ -5615,6 +5721,7 @@ async function computeOutlook(lg) {
     }
   }
   const hasDiv = divisions.length > 1;
+  const nflGames = [];                    // every game: played ones with real scores, remaining ones with the projected winner
   const h2hBase = {};                      // h2hBase[a][b] = a's wins over b so far (tie = half a win each)
   ids.forEach(id => { h2hBase[id] = {}; });
   if (hasDiv) {
@@ -5629,6 +5736,7 @@ async function computeOutlook(lg) {
         seen.add(r.roster_id); seen.add(o.roster_id);
         const pa = Number(r.points) || 0, pb = Number(o.points) || 0;
         if (pa === 0 && pb === 0) return;           // not played
+        nflGames.push({ a: r.roster_id, b: o.roster_id, pa, pb });
         if (pa > pb) addH(r.roster_id, o.roster_id, 1);
         else if (pb > pa) addH(o.roster_id, r.roster_id, 1);
         else { addH(r.roster_id, o.roster_id, 0.5); addH(o.roster_id, r.roster_id, 0.5); }
@@ -5674,6 +5782,7 @@ async function computeOutlook(lg) {
         if (r.matchup_id == null || !o || seen.has(r.roster_id)) return;
         seen.add(r.roster_id); seen.add(o.roster_id);
         const a = pts(r.roster_id), b = pts(o.roster_id), A = r.roster_id, B = o.roster_id;
+        nflGames.push({ a: A, b: B, pa: a, pb: b });
         if (a > b) { win(A); lose(B); h2hBase[A][B] = (h2hBase[A][B] || 0) + 1; }
         else if (b > a) { win(B); lose(A); h2hBase[B][A] = (h2hBase[B][A] || 0) + 1; }
         else { half(A); half(B); h2hBase[A][B] = (h2hBase[A][B] || 0) + 0.5; h2hBase[B][A] = (h2hBase[B][A] || 0) + 0.5; }
@@ -5758,6 +5867,7 @@ async function computeOutlook(lg) {
         } catch(_) {}
       }
       simGames.push([r.roster_id, other.roster_id, pA, w]);
+      nflGames.push({ a: r.roster_id, b: other.roster_id, pa: a.mean, pb: b.mean, proj: true, winner: pA >= 0.5 ? r.roster_id : other.roster_id });
       Object.assign(wkEntry(r.roster_id, w),     { opp: nameOf(other.roster_id), oppId: other.roster_id, p: pA });
       Object.assign(wkEntry(other.roster_id, w), { opp: nameOf(r.roster_id),     oppId: r.roster_id,     p: 1 - pA });
       [[r.roster_id, pA], [other.roster_id, 1 - pA]].forEach(([id, p]) => {
@@ -6148,7 +6258,7 @@ async function computeOutlook(lg) {
     startWk: firstWk, lockedWk,
     injured: (mine.players || []).filter(pid => (OUTLOOK_MISS[outlookStatus(pid)] || _retWeeks[pid] != null) && (baseline[pid] || lastKnown[pid] || 0) >= 5)
       .map(pid => ({ pid, name: sleeperFullName(pid, sleeperById[pid]) || pid, status: outlookStatus(pid), def: outlookDefaultRet(pid, startWk) })),
-    teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hProj : null, pf: pfProj, title, po, why, opt: optRaw, manual: manualOrder, tieRule: OUTLOOK_TIE_RULE[lid] || null,
+    teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hProj : null, pf: pfProj, title, po, why, opt: optRaw, manual: manualOrder, tieRule: OUTLOOK_TIE_RULE[lid] || null, nfl: (hasDiv && !median && divisions.length > 1 && nflGames.length) ? (() => { try { const r = outlookNflSeeding(ids, divisions, nflGames, nPlayoff, nameOf); r.nProj = nflGames.filter(g => g.proj).length; r.names = Object.fromEntries(ids.map(id => [id, nameOf(id)])); return r; } catch (e) { return null; } })() : null,
     r1: {
       wk: pwk, est: est15,
       // Projected bracket from the displayed seeds: best remaining seed plays the worst (3v6, 4v5 with two byes).
