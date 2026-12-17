@@ -4261,7 +4261,7 @@ function renderLeagueDetailRace() {
 
   // Week-15 first round: most likely opponents for you and the most likely pairings overall.
   let r1Panel = '';
-  if (o.r1 && o.nPlayoff > o.byes && !projBye) {
+  if (o.r1) {
     const tm = Object.fromEntries(o.teams.map(t => [t.id, t]));
     const nm = id => { const t = tm[id]; return t ? `${escHtml(t.name)}${t.user && t.user !== t.name ? ` <span class="pr-dim">@${escHtml(t.user)}</span>` : ''}` : id; };
     const pc = p => outlookPctText(p);
@@ -4283,17 +4283,23 @@ function renderLeagueDetailRace() {
         a = a ? { ...a, slot: s } : a; b = b ? { ...b, slot: s } : b;
         return `<tr><td style="text-align:right;${lead === 'me' ? 'font-weight:600' : ''}">${c(a, 'right').replace(/^<td[^>]*>|<\/td>$/g, '')}</td><td style="text-align:center">${slotChip((a || b).slot)}</td><td style="${lead === 'them' ? 'font-weight:600' : ''}">${c(b, 'left').replace(/^<td[^>]*>|<\/td>$/g, '')}</td></tr>`;
       }).join('');
-      return `<div class="pr-panel"><div class="pr-title" style="font-size:13px">Week ${o.r1.wk}: you vs ${nm(x.id)} <span class="pr-dim">· ${pc(x.p)} of simulations${x.projected ? ' · projected opponent' : ''}</span></div>
-        <table style="width:100%;font-size:12px;border-collapse:collapse"><thead><tr><th style="text-align:right">You</th><th></th><th style="text-align:left">${nm(x.id)}</th></tr></thead><tbody>${rows}
+      return `<div class="pr-panel"><div class="pr-title" style="font-size:13px">Week ${x.wk || o.r1.wk}: you vs ${nm(x.id)} <span class="pr-dim">· ${x.cond ? pc(x.p) + ' of runs where you play it' : pc(x.p) + ' of simulations' + (x.projected ? ' · projected opponent' : '')}</span></div>
+        <table style="width:100%;font-size:11px;border-collapse:collapse"><thead><tr><th style="text-align:right">You</th><th></th><th style="text-align:left">${nm(x.id)}</th></tr></thead><tbody>${rows}
         <tr style="border-top:1px solid #444;font-weight:700"><td style="text-align:right">${f1(x.me)}</td><td class="pr-dim" style="text-align:center">Total</td><td>${f1(x.them)}</td></tr>
         <tr><td style="text-align:right;padding-top:6px">${pctBadge(x.win)}</td><td class="pr-dim" style="text-align:center">Win %</td><td style="padding-top:6px">${pctBadge(x.win == null ? null : 1 - x.win)}</td></tr></tbody></table></div>`;
     };
-    const tbls = o.r1.opps.slice(0, 2).map(h2hTbl);
-    const others = o.r1.opps.slice(2).map(x => `${nm(x.id)} ${pc(x.p)}`).join(' · ');
-    r1Panel = tbls[0] ? `<div class="pr-panels" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px">${tbls.join('')}</div>${others ? `<div class="pr-dim" style="margin:6px 0 10px">Also possible: ${others}</div>` : ''}` : '';
+    const others = o.r1.opps.slice(1).map(x => `${nm(x.id)} ${pc(x.p)}`).join(' · ');
+    const byeCard = (w, txt) => `<div class="pr-panel"><div class="pr-title" style="font-size:13px">Week ${w}: ${txt}</div><div class="pr-dim">${w === o.r1.wk ? `Seed #${mineT.seed}: you play in ${Math.round((o.po?.[0]?.pPlay || 0) * 100)}% of simulations.` : 'No opponent in most simulations.'}</div></div>`;
+    const cards = [];
+    cards.push(projBye ? byeCard(o.r1.wk, 'projected first-round bye') : (o.r1.opps[0] ? h2hTbl({ ...o.r1.opps[0], wk: o.r1.wk }) : byeCard(o.r1.wk, 'no game')));
+    (o.po || []).slice(1).forEach(p => {
+      cards.push(p.oppId != null && p.myLU && p.theirLU
+        ? h2hTbl({ id: p.oppId, p: p.pOpp, me: p.myMean, them: p.oppMean, win: p.pWin, myLU: p.myLU, theirLU: p.theirLU, wk: p.w, cond: true })
+        : byeCard(p.w, 'no likely opponent'));
+    });
+    r1Panel = `<div class="pr-panels" style="display:grid;grid-template-columns:repeat(${Math.max(1, cards.length)},minmax(0,1fr));gap:10px;overflow-x:auto">${cards.join('')}</div><div class="pr-dim" style="margin:6px 0 10px">Weeks after the first assume you win the round before: the opponent is the team you most often meet in that round, with each team's best projected lineup (byes and injury returns applied).${others ? ` Other possible week-${o.r1.wk} opponents: ${others}.` : ''}</div>`;
   }
 
-  if (projBye && o.r1) r1Panel = `<div class="pr-panels"><div class="pr-panel" style="grid-column:1/-1"><div class="pr-title" style="font-size:13px">Week ${o.r1.wk}: projected first-round bye <span class="pr-dim">· seed #${mineT.seed}</span></div><div class="pr-dim">No week-${o.r1.wk} matchup to preview while you hold a top-${o.byes} seed. You play in ${Math.round((o.po?.[0]?.pPlay || 0) * 100)}% of simulations; if the seed slips, the matchup and optimizer reappear.</div></div></div>`;
   // Week-15 optimizer: free agents who would improve your lineup.
   let optPanel = '';
   if (o.opt && o.r1 && !projBye) {
@@ -6214,6 +6220,7 @@ async function computeOutlook(lg) {
     const top = Object.entries(x.opp).sort((p, q) => q[1] - p[1])[0], oid = top ? +top[0] : null, w = pwk + r;
     return { w, pPlay: x.play / N3, pBye: x.bye / N3, oppId: oid, opp: oid != null ? nameOf(oid) : null, pOpp: top ? top[1] / x.play : 0,
       pWin: oid != null ? winPW(w, mid, oid) : null,
+      myLU: (dW[w]?.[mid] || d15[mid])?.lineup, theirLU: oid != null ? (dW[w]?.[oid] || d15[oid])?.lineup : null,
       myMean: (dW[w]?.[mid] || d15[mid])?.mean, oppMean: oid != null ? (dW[w]?.[oid] || d15[oid])?.mean : null };
   });
   // "Why" table: each of your players week by week: projection, opponent, and whether he starts, sits, is on bye or out.
@@ -8146,8 +8153,22 @@ function rankProjectionMismatch(p) {
 }
 
 // Weekly player row
-function weeklyPlayerRow(p, isUpgrade, upgradeLabel) {
+// Kickoff time (ms) when this player's team plays TODAY (local calendar day) and the game is not final yet, else null.
+function playsTodayKickoff(pid) {
+  if (weekRegime() !== 'current') return null;
+  const team = lockTeamOfPid(pid);
+  const ko = team ? weeklyGameKickoffs[team] : null;
+  if (ko == null) return null;
+  if (new Date(ko).toDateString() !== new Date().toDateString()) return null;
+  if (weeklyGameStates[team] === 'post') return null;
+  return ko;
+}
+
+function weeklyPlayerRow(p, isUpgrade, upgradeLabel, markToday) {
   const dn = displayName(p.name);
+  const todayKo = markToday && !p.out ? playsTodayKickoff(p.pid) : null;
+  const todayTag = todayKo ? `<span style="font-size:9px;font-weight:800;color:#1a1300;background:#e6b422;border-radius:3px;padding:1px 5px;flex-shrink:0" title="Plays today: kickoff ${escHtml(new Date(todayKo).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}">TODAY ${escHtml(new Date(todayKo).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(' ', '').toLowerCase())}</span>` : '';
+  const todayStyle = todayKo ? 'box-shadow:inset 0 0 0 1.5px #e6b422;background:rgba(230,180,34,0.10);' : '';
 
   // Chip: live score badge for locked starters, normal rank chip otherwise
   let chip;
@@ -8209,11 +8230,11 @@ function weeklyPlayerRow(p, isUpgrade, upgradeLabel) {
     rightMetric = buildEnvBar(p.total);
   }
 
-  return `<div class="ls-player-row" style="${posRowStyle(p.pos)}${rowBg}${deltaRightBorder}">
+  return `<div class="ls-player-row" style="${posRowStyle(p.pos)}${rowBg}${deltaRightBorder}${todayStyle}">
     ${chip}${deltaBadge}
     <span class="ls-p-name" title="${escHtml(dn)}" style="color:${nameColor}">${escHtml(dn)}</span>
     <span class="ls-p-pos" style="color:${p.gameStarted ? '#374151' : posTextColor(p.pos)};font-weight:700">${p.pos}</span>
-    ${slotL}${oppTag}${outNote}${mismatchNote}${lockedNote}
+    ${slotL}${oppTag}${todayTag}${outNote}${mismatchNote}${lockedNote}
     ${rightMetric}
     ${projSpan}
     ${upgBadge}
@@ -8424,7 +8445,7 @@ function buildWeeklyMyTeamSection(lg, data) {
   const benchSeason  = bench.filter(p => p.seasonOnly);
 
   const upgradeCount = [...upgrades].filter(pid => bench.some(p => p.pid === pid)).length;
-  const starterRows  = starters.map(p => weeklyPlayerRow(p, false)).join('');
+  const starterRows  = starters.map(p => weeklyPlayerRow(p, false, undefined, true)).join('');
 
   const weeklyBox = benchWeekly.length ? `
     <div style="background:#111827;border:1px solid #1e2530;border-radius:7px;padding:7px 10px;margin-bottom:6px">
