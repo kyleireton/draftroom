@@ -8153,7 +8153,17 @@ function rankProjectionMismatch(p) {
 }
 
 // Weekly player row
-// Kickoff time (ms) when this player's team plays TODAY (local calendar day) and the game is not final yet, else null.
+// Today's kickoff windows across the whole NFL slate: kickoffs less than 90 minutes apart share a window. Earlier windows get
+// warmer colors, later ones cooler (gold, lime, cyan, indigo), and the first window keeps the original gold. At most 4 windows.
+const TODAY_WINDOW_COLORS = [[230, 180, 34], [132, 204, 22], [34, 211, 238], [129, 140, 248]];
+function todayWindowIndex(ko) {
+  const day = new Date().toDateString();
+  const times = [...new Set(Object.values(weeklyGameKickoffs).filter(t => t != null && new Date(t).toDateString() === day))].sort((a, b) => a - b);
+  let idx = -1, last = null, found = 0;
+  times.forEach(t => { if (last == null || t - last >= 90 * 60 * 1000) idx++; last = t; if (t === ko) found = idx; });
+  return Math.min(found, TODAY_WINDOW_COLORS.length - 1);
+}
+// { ko, rgb } when this player's team plays TODAY (local calendar day) and the game is not final yet, else null.
 function playsTodayKickoff(pid) {
   if (weekRegime() !== 'current') return null;
   const team = lockTeamOfPid(pid);
@@ -8161,14 +8171,17 @@ function playsTodayKickoff(pid) {
   if (ko == null) return null;
   if (new Date(ko).toDateString() !== new Date().toDateString()) return null;
   if (weeklyGameStates[team] === 'post') return null;
-  return ko;
+  return { ko, rgb: TODAY_WINDOW_COLORS[todayWindowIndex(ko)] };
 }
 
 function weeklyPlayerRow(p, isUpgrade, upgradeLabel, markToday) {
   const dn = displayName(p.name);
-  const todayKo = markToday && !p.out ? playsTodayKickoff(p.pid) : null;
-  const todayTag = todayKo ? `<span style="font-size:9px;font-weight:800;color:#1a1300;background:#e6b422;border-radius:3px;padding:1px 5px;flex-shrink:0" title="Plays today: kickoff ${escHtml(new Date(todayKo).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}">TODAY ${escHtml(new Date(todayKo).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(' ', '').toLowerCase())}</span>` : '';
-  const todayStyle = todayKo ? 'box-shadow:inset 0 0 0 1.5px #e6b422;background:rgba(230,180,34,0.10);' : '';
+  const today = markToday && !p.out ? playsTodayKickoff(p.pid) : null;
+  const todayKo = today ? today.ko : null;
+  const tc = today ? today.rgb.join(',') : '';
+  const tTime = todayKo ? new Date(todayKo).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  const todayTag = todayKo ? `<span style="font-size:9px;font-weight:800;color:#111;background:rgb(${tc});border-radius:3px;padding:1px 5px;flex-shrink:0" title="Plays today: kickoff ${escHtml(tTime)}">TODAY ${escHtml(tTime.replace(' ', '').toLowerCase())}</span>` : '';
+  const todayStyle = todayKo ? `box-shadow:inset 0 0 0 1.5px rgb(${tc});background:rgba(${tc},0.10);` : '';
 
   // Chip: live score badge for locked starters, normal rank chip otherwise
   let chip;
