@@ -8519,7 +8519,15 @@ function defLookHtml(lg) {
     const head = `<div style="font-size:10px;font-weight:700;color:#94a3b8;margin:2px 0 3px">Week ${w}${w === weeklyNflWeek ? ' · this week' : ''}</div>`;
     if (!c) return `<div>${head}<div class="ls-lc-loading">Loading…</div></div>`;
     if (c.est || !c.rows.length) return `<div>${head}<div class="ls-lc-loading">Projections not published yet</div></div>`;
-    const rows = c.rows.map(r => {
+    // Your own defenses join the list when they rank in the top N, pushing the weakest available option out.
+    const shown = [...c.rows, ...(c.mineRows || [])].sort((a, b) => b.proj - a.proj).slice(0, WAIVER_DEF_N);
+    const rows = shown.map(r => {
+      if (r.mine) return `<div class="ls-player-row" style="${posRowStyle('DEF')}opacity:.5;border-style:dashed">
+        <span class="ls-p-name" title="${escHtml(r.name)} (on your roster)" style="color:#f1f5f9">${escHtml(r.name)}</span>
+        <span style="font-size:9px;color:#4b5563;flex-shrink:0">${r.opp ? 'vs ' + escHtml(r.opp) : ''}</span>
+        <span style="font-size:10px;color:#94a3b8;min-width:34px;text-align:right;flex-shrink:0;font-weight:700">${r.proj.toFixed(1)}</span>
+        <span style="font-size:9px;font-weight:800;color:#cbd5e1;background:rgba(148,163,184,0.2);border-radius:3px;padding:1px 5px;flex-shrink:0">YOURS</span>
+      </div>`;
       const better = c.myBest == null || r.proj > c.myBest;
       return `<div class="ls-player-row" style="${posRowStyle('DEF')}${better ? 'background:rgba(34,197,94,0.06);' : ''}">
         <span class="ls-p-name" title="${escHtml(r.name)}" style="color:#f1f5f9">${escHtml(r.name)}</span>
@@ -8552,8 +8560,12 @@ async function ensureDefLook(lg, rosters, myRosterId) {
         const raw = _sleeperRawPlayers[pid], team = lockTeamOfPid(pid);
         return { pid, name: `${raw.first_name || ''} ${raw.last_name || ''}`.trim() || pid, proj: pj[pid], opp: sc?.opp?.[team] || null };
       });
-      const mineProj = defs.filter(pid => mine.has(pid)).map(pid => pj[pid]);
-      _defLook[`${lid}:${w}`] = { at: Date.now(), rows, myBest: mineProj.length ? Math.max(...mineProj) : null, est: Object.keys(pj).length < 100 };
+      const mineRows = defs.filter(pid => mine.has(pid)).map(pid => {
+        const raw = _sleeperRawPlayers[pid], team = lockTeamOfPid(pid);
+        return { pid, mine: true, name: `${raw.first_name || ''} ${raw.last_name || ''}`.trim() || pid, proj: pj[pid], opp: sc?.opp?.[team] || null };
+      });
+      const mineProj = mineRows.map(r => r.proj);
+      _defLook[`${lid}:${w}`] = { at: Date.now(), rows, mineRows, myBest: mineProj.length ? Math.max(...mineProj) : null, est: Object.keys(pj).length < 100 };
     }
   } catch (_) {}
   _defLookBusy[lid] = false;
