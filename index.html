@@ -8500,6 +8500,67 @@ function buildWeeklyMyTeamSection(lg, data) {
 // roster — you always want to see the market, whether or not you have room.
 const WAIVER_FLEX_N = 6, WAIVER_QB_N = 3, WAIVER_DEF_N = 3, WAIVER_K_N = 3;
 
+// ── Playoff look-ahead: best available defenses for each remaining playoff week ───────────────
+// Uses Sleeper's own projections for each week under THIS league's scoring (not the weekly CSV ranks, which only cover one week).
+const _defLook = {};            // `${lid}:${week}` → { at, rows, myBest, est }
+const _defLookBusy = {};
+function defLookWeeks(lg) {
+  const ps = Number(lg?.settings?.playoff_week_start) || 15;
+  const last = ps + Math.max(1, Math.ceil(Math.log2(Math.max(2, lg?.settings?.playoff_teams || 6)))) - 1;
+  const w = weeklyNflWeek;
+  if (!w || weekRegime() !== 'current' || w < ps || w > last) return [];
+  const out = []; for (let k = w; k <= last && out.length < 3; k++) out.push(k);
+  return out;
+}
+function defLookHtml(lg) {
+  const weeks = defLookWeeks(lg);
+  const col = w => {
+    const c = _defLook[`${lg.league_id}:${w}`];
+    const head = `<div style="font-size:10px;font-weight:700;color:#94a3b8;margin:2px 0 3px">Week ${w}${w === weeklyNflWeek ? ' · this week' : ''}</div>`;
+    if (!c) return `<div>${head}<div class="ls-lc-loading">Loading…</div></div>`;
+    if (c.est || !c.rows.length) return `<div>${head}<div class="ls-lc-loading">Projections not published yet</div></div>`;
+    const rows = c.rows.map(r => {
+      const better = c.myBest == null || r.proj > c.myBest;
+      return `<div class="ls-player-row" style="${posRowStyle('DEF')}${better ? 'background:rgba(34,197,94,0.06);' : ''}">
+        <span class="ls-p-name" title="${escHtml(r.name)}" style="color:#f1f5f9">${escHtml(r.name)}</span>
+        <span style="font-size:9px;color:#4b5563;flex-shrink:0">${r.opp ? 'vs ' + escHtml(r.opp) : ''}</span>
+        <span style="font-size:10px;color:#94a3b8;min-width:34px;text-align:right;flex-shrink:0;font-weight:700">${r.proj.toFixed(1)}</span>
+        ${better ? '<span style="font-size:9px;font-weight:800;color:#22c55e;background:rgba(34,197,94,0.18);border-radius:3px;padding:1px 5px;flex-shrink:0">⬆ ADD</span>' : ''}
+      </div>`;
+    }).join('');
+    return `<div>${head}${rows}</div>`;
+  };
+  return `<div style="display:grid;grid-template-columns:repeat(${Math.max(1, weeks.length)},minmax(0,1fr));gap:8px">${weeks.map(col).join('')}</div>`;
+}
+async function ensureDefLook(lg, rosters, myRosterId) {
+  const weeks = defLookWeeks(lg), lid = lg.league_id;
+  const stale = weeks.filter(w => !_defLook[`${lid}:${w}`] || Date.now() - _defLook[`${lid}:${w}`].at > 10 * 60 * 1000);
+  if (!stale.length || _defLookBusy[lid]) return;
+  _defLookBusy[lid] = true;
+  try {
+    const season = weeklyNflYear || new Date().getFullYear();
+    const sk = lg.scoring_settings?.rec === 1 ? 'pts_ppr' : lg.scoring_settings?.rec === 0.5 ? 'pts_half_ppr' : 'pts_std';
+    const rostered = new Set((rosters || []).flatMap(r => r.players || []));
+    const mine = new Set((rosters || []).find(r => r.roster_id === myRosterId)?.players || []);
+    for (const w of stale) {
+      let pj = {}, sc = null;
+      try { pj = adjustProjectionsForLeague(lg, await fetchWeekProjections(season, w, sk, lg)) || {}; } catch (_) {}
+      try { sc = await fetchWeekKickoffs(w, season); } catch (_) {}
+      const playing = sc?.map && Object.keys(sc.map).length ? sc.map : null;
+      const defs = Object.keys(pj).filter(pid => _sleeperRawPlayers?.[pid]?.position === 'DEF' && pj[pid] > 0 && (!playing || lockTeamOfPid(pid) in playing));
+      const rows = defs.filter(pid => !rostered.has(pid)).sort((a, b) => pj[b] - pj[a]).slice(0, WAIVER_DEF_N).map(pid => {
+        const raw = _sleeperRawPlayers[pid], team = lockTeamOfPid(pid);
+        return { pid, name: `${raw.first_name || ''} ${raw.last_name || ''}`.trim() || pid, proj: pj[pid], opp: sc?.opp?.[team] || null };
+      });
+      const mineProj = defs.filter(pid => mine.has(pid)).map(pid => pj[pid]);
+      _defLook[`${lid}:${w}`] = { at: Date.now(), rows, myBest: mineProj.length ? Math.max(...mineProj) : null, est: Object.keys(pj).length < 100 };
+    }
+  } catch (_) {}
+  _defLookBusy[lid] = false;
+  const el = document.getElementById(`def-look-${lid}`);
+  if (el) el.innerHTML = defLookHtml(lg);
+}
+
 function buildWeeklyWaiverSection(data, lg) {
   if (!weeklyHasRankings) return '';
   const { rosters } = data;
@@ -8634,7 +8695,11 @@ function buildWeeklyWaiverSection(data, lg) {
   let extraGrid = '';
   if (hasDefSlot || hasKSlot) {
     const cols = [hasDefSlot, hasKSlot].filter(Boolean).length;
-    const defCol = hasDefSlot ? `<div><div class="ls-lc-section-title">⚡ Top ${WAIVER_DEF_N} DEF</div>${availDefs.map(p => weeklyPlayerRow(p, (p.defRank ?? 9999) < defBar, 'ADD')).join('') || noRankPlayer(emptyMsg)}</div>` : '';
+    const lookWeeks = hasDefSlot ? defLookWeeks(lg) : [];
+    if (lookWeeks.length) ensureDefLook(lg, rosters, data.myRosterId);
+    const defCol = lookWeeks.length
+      ? `<div><div class="ls-lc-section-title">⚡ Top ${WAIVER_DEF_N} DEF · playoff look-ahead <span style="font-weight:400;color:#64748b">(Sleeper projections, league scoring)</span></div><div id="def-look-${lg.league_id}">${defLookHtml(lg)}</div></div>`
+      : hasDefSlot ? `<div><div class="ls-lc-section-title">⚡ Top ${WAIVER_DEF_N} DEF</div>${availDefs.map(p => weeklyPlayerRow(p, (p.defRank ?? 9999) < defBar, 'ADD')).join('') || noRankPlayer(emptyMsg)}</div>` : '';
     const kCol   = hasKSlot   ? `<div><div class="ls-lc-section-title">⚡ Top ${WAIVER_K_N} K</div>${availKs.map(p => weeklyPlayerRow(p, (p.kRank ?? 9999) < kBar, 'ADD')).join('') || noRankPlayer(Object.keys(weeklyKMap).length ? emptyMsg : 'Re-upload weekly ranks for K')}</div>` : '';
     extraGrid = `<div style="display:grid;grid-template-columns:repeat(${cols},1fr);gap:8px;margin-top:8px">${defCol}${kCol}</div>`;
   }
