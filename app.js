@@ -6351,7 +6351,7 @@ function activateRanksForWeek(week, projections, scoringKey) {
 }
 
 function saveWeeklyCached() {
-  try { localStorage.setItem('dr_weekly_rankings', JSON.stringify({ v: WEEKLY_CACHE_VERSION, wk: weeklyMapsWeek, at: weeklyRanksSavedAt, qb: weeklyQbMap, rb: weeklyRbMap, wr: weeklyWrMap, te: weeklyTeMap, def: weeklyDefMap, k: weeklyKMap, flex: weeklyFlexMap })); } catch(_) {}
+  try { localStorage.setItem('dr_weekly_rankings', JSON.stringify({ v: WEEKLY_CACHE_VERSION, wk: weeklyMapsWeek, at: weeklyRanksSavedAt, qb: weeklyQbMap, rb: weeklyRbMap, wr: weeklyWrMap, te: weeklyTeMap, def: weeklyDefMap, k: weeklyKMap, flex: weeklyFlexMap })); } catch(e) { console.warn('[Rankings] could not save weekly maps to localStorage:', e?.message); }
 }
 
 // Matchup scale: 1 = best matchup (easiest), 32 = worst (hardest)
@@ -6545,6 +6545,32 @@ function synthesizeFlexRanks(flexMap, posMaps) {
   return out;
 }
 
+// ── Keep the uploaded weekly file itself, not just the maps built from it ──────────────────────
+// The processed maps live in localStorage tied to a cache version, and a full or unavailable localStorage fails silently.
+// The raw CSV is small, so it is also kept in IndexedDB (and localStorage as a second copy) and re-parsed on load when the
+// maps are missing or belong to another week. Code changes to the map shape then never force a re-upload.
+const WEEKLY_CSV_LS = 'dr_weekly_csv_v1';
+async function persistWeeklyCsvLocal(csvText) {
+  const rec = { season: weeklyNflYear, week: weeklyNflWeek, at: weeklyRanksSavedAt || Date.now(), csv: csvText };
+  let ok = false;
+  try { await _idbSet('weekly_csv', rec); ok = true; } catch (_) {}
+  try { localStorage.setItem(WEEKLY_CSV_LS, JSON.stringify(rec)); ok = true; } catch (_) {}
+  if (!ok) showToast('Could not keep your rankings file in this browser (storage full or blocked)');
+  return ok;
+}
+async function restoreWeeklyCsvLocal() {
+  if (!weeklyNflWeek || (weeklyHasRankings && weeklyMapsWeek === weeklyNflWeek)) return false;
+  let rec = null;
+  try { rec = await _idbGet('weekly_csv'); } catch (_) {}
+  if (!rec) { try { rec = JSON.parse(localStorage.getItem(WEEKLY_CSV_LS) || 'null'); } catch (_) {} }
+  if (!rec?.csv || rec.week !== weeklyNflWeek || rec.season !== weeklyNflYear) return false;
+  return await new Promise(resolve => parseWeeklyAllCsv(rec.csv, maps => {
+    applyWeeklyMaps(maps, rec.at);
+    console.log(`[Rankings] weekly wk${weeklyNflWeek} restored from this browser's saved file`);
+    resolve(true);
+  }));
+}
+
 function onWeeklyAllUpload(evt) {
   const file = evt.target.files?.[0]; evt.target.value = ''; if (!file) return;
   const reader = new FileReader();
@@ -6557,6 +6583,7 @@ function onWeeklyAllUpload(evt) {
       // Players who already played need no carried-forward rank: they are locked from
       // Sleeper/ESPN and rendered with their actual score instead.
       applyWeeklyMaps(maps, Date.now());
+      persistWeeklyCsvLocal(csvText);
       saveWeeklyRankingsRemote(csvText);     // follow the account to other devices
       if (weeklyHasRankings) { renderWeeklySummary(); rebuildSummaryBar("ws"); }
     });
@@ -7497,6 +7524,7 @@ async function openWeeklySummary() {
   try { await resolveNflWeek(true); } catch(_) { weeklyNflWeek = weeklyNflWeek || 1; }
   // Rankings follow the signed-in account, so a file uploaded on another device
   // shows up here. Awaited so the first render already has them.
+  try { await restoreWeeklyCsvLocal(); } catch(_) {}          // this browser's own copy first, so it survives a refresh
   try { await Promise.all([loadWeeklyRankingsRemote(), loadSeasonRankingsRemote()]); } catch(_) {}
   if (prevWeek != null && prevWeek !== weeklyNflWeek) {
     allLeaguesCache = {};   // last week's rosters, matchups and starters are all stale
