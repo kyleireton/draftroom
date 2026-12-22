@@ -3619,6 +3619,82 @@ function buildH2HCell(h, loaded) {
 }
 
 // Compact pill for a league card header.
+// ── Playoff bracket status (week 15+): which bracket, which round, who you play ─────────────────
+// Sleeper's winners_bracket holds the championship path plus the placement games (3rd, 5th place...); losers_bracket is
+// the league's consolation bracket. order: smaller sorts first, so live winners-bracket games lead the list.
+const _poStatus = {};                 // `${lid}@w${week}` → { order, group, label, detail, tip } | { none: true }
+const _poBracketCache = {};
+async function fetchPlayoffBrackets(lid) {
+  const hit = _poBracketCache[lid];
+  if (hit && Date.now() - hit.at < 3 * 60 * 1000) return hit;
+  const get = p => fetch(`https://api.sleeper.app/v1/league/${lid}/${p}`).then(r => r.json()).catch(() => []);
+  const [w, l] = await Promise.all([get('winners_bracket'), get('losers_bracket')]);
+  const rec = { at: Date.now(), w: Array.isArray(w) ? w : [], l: Array.isArray(l) ? l : [] };
+  _poBracketCache[lid] = rec;
+  return rec;
+}
+function poStatusFor(lg, entry, week, br) {
+  const ps = Number(lg?.settings?.playoff_week_start) || 0;
+  const my = entry?.myRosterId;
+  if (!ps || !my || week < ps || !(br.w.length || br.l.length)) return { none: true };
+  const rnd = week - ps + 1;
+  const nameOf = id => {
+    if (id == null) return 'TBD';
+    const r = (entry.rosters || []).find(x => x.roster_id === id), u = (entry.users || []).find(x => x.user_id === r?.owner_id);
+    return u?.metadata?.team_name || u?.display_name || `Team ${id}`;
+  };
+  const inMatch = m => m.t1 === my || m.t2 === my;
+  const finalRound = Math.max(0, ...br.w.filter(m => m.p === 1).map(m => m.r));
+  const result = m => m.w == null ? '' : (m.w === my ? ' · won' : ' · lost');
+  const mw = br.w.find(m => m.r === rnd && inMatch(m));
+  if (mw) {
+    const opp = nameOf(mw.t1 === my ? mw.t2 : mw.t1), d = `vs ${opp}${result(mw)}`;
+    if (mw.p === 1) return { order: 0, group: 'win', label: 'CHAMPIONSHIP', detail: d };
+    if (mw.p === 3) return { order: 1, group: 'con', label: '3RD-PLACE GAME', detail: d };
+    if (mw.p === 5) return { order: 2, group: 'con', label: '5TH-PLACE GAME', detail: d + ' (lost in round 1)' };
+    if (mw.p) return { order: 2, group: 'con', label: `${mw.p}TH-PLACE GAME`, detail: d };
+    const semi = finalRound && rnd === finalRound - 1;
+    return { order: 0, group: 'win', label: semi ? 'SEMIFINAL' : `WINNERS · ROUND ${rnd}`, detail: d };
+  }
+  const ml = br.l.find(m => m.r === rnd && inMatch(m));
+  if (ml) {
+    const opp = nameOf(ml.t1 === my ? ml.t2 : ml.t1);
+    return { order: 3, group: 'loser', label: ml.p === 1 ? "LOSER'S BRACKET FINAL" : `LOSER'S BRACKET · ROUND ${rnd}`, detail: `vs ${opp}${result(ml)}` };
+  }
+  const ever = [...br.w, ...br.l].some(m => m.r < rnd && inMatch(m));
+  if (ever) return { order: 4, group: 'out', label: 'DONE', detail: 'No game this round' };
+  // A first-round bye puts you straight into round 2; before that round is set, say so.
+  return { order: 5, group: 'out', label: 'NO PLAYOFF GAME', detail: 'Not in a bracket this round' };
+}
+function buildPlayoffChip(lid) {
+  const st = _poStatus[`${lid}@w${viewWeek()}`];
+  if (!st || st.none) return '';
+  const col = st.group === 'win' ? '#e6b422' : st.group === 'con' ? '#60a5fa' : st.group === 'loser' ? '#a78bfa' : '#64748b';
+  return `<span class="lc-standing" style="color:${col};border-color:${col}88;background:${col}1f;font-weight:800;letter-spacing:.3px" title="${escHtml(st.label + ' · ' + st.detail)}">${escHtml(st.label)}<span style="font-weight:500;opacity:.85"> ${escHtml(st.detail)}</span></span>`;
+}
+function sortWeeklyLeagueCards() {
+  const list = document.getElementById('ws-leagues-list'); if (!list) return;
+  const wk = viewWeek(), nameOf = lid => leagueList.find(l => l.league_id === lid)?.name || '';
+  const key = c => _poStatus[`${c.dataset.lid}@w${wk}`]?.order ?? 8;
+  const cards = [...list.children].filter(c => c.dataset?.lid);
+  if (cards.length < 2 || !cards.some(c => _poStatus[`${c.dataset.lid}@w${wk}`]?.order != null)) return;
+  cards.sort((a, b) => (key(a) - key(b)) || nameOf(a.dataset.lid).localeCompare(nameOf(b.dataset.lid)));
+  cards.forEach(c => list.appendChild(c));
+}
+async function ensurePlayoffStatus(lg, entry) {
+  const week = viewWeek(), k = `${lg.league_id}@w${week}`;
+  const ps = Number(lg?.settings?.playoff_week_start) || 0;
+  if (!ps || week < ps || !entry?.myRosterId) return;
+  try {
+    const br = await fetchPlayoffBrackets(lg.league_id);
+    _poStatus[k] = poStatusFor(lg, entry, week, br);
+  } catch (_) { return; }
+  const list = document.getElementById('ws-leagues-list'), card = list?.querySelector(`[data-lid="${lg.league_id}"]`);
+  const cur = allLeaguesCache[weeklyCacheKey(lg.league_id)];
+  if (card && cur?.loaded) { const tmp = document.createElement('div'); tmp.innerHTML = buildWeeklyLeagueCardHtml(lg, cur, false); card.replaceWith(tmp.firstElementChild); }
+  sortWeeklyLeagueCards();
+}
+
 function buildStandingChip(st) {
   if (st === undefined) return `<span class="lc-standing na">…</span>`;
   if (!st) return `<span class="lc-standing na" title="Upload rankings to rank the teams in this league">—</span>`;
@@ -8394,7 +8470,7 @@ function buildWeeklyLeagueCardHtml(lg, data, loading) {
   const lid       = lg.league_id;
   const collapsed = collapsedLeagues.has(lid);
   const collapseBtn = `<button class="lc-collapse-btn" onclick="toggleLeagueCollapse('${lid}')" title="${collapsed ? 'Show league' : 'Hide league'}">${collapsed ? '▶ Show' : '▼ Hide'}</button>`;
-  const hdr = `<div class="ls-lc-header"><span class="ls-lc-name">🏆 ${name}</span>${buildStandingChip(myWeeklyStanding(lg, data))}<span class="ls-lc-meta">${meta}</span>${buildKDefFlags(lg)}${collapseBtn}<button class="ls-lc-open" onclick="openLeagueDetail('${lid}')">Open →</button></div>`;
+  const hdr = `<div class="ls-lc-header"><span class="ls-lc-name">🏆 ${name}</span>${buildStandingChip(myWeeklyStanding(lg, data))}${buildPlayoffChip(lid)}<span class="ls-lc-meta">${meta}</span>${buildKDefFlags(lg)}${collapseBtn}<button class="ls-lc-open" onclick="openLeagueDetail('${lid}')">Open →</button></div>`;
 
   if (collapsed) return `<div class="ls-league-card" data-lid="${lid}">${hdr}</div>`;
   if (loading)   return `<div class="ls-league-card" data-lid="${lid}">${hdr}<div class="ls-lc-loading">Loading…</div></div>`;
@@ -8886,8 +8962,9 @@ function renderWeeklySummary() {
         // start/sit lock. Require the weekly-specific payload (null = fetched, none found).
         const cached = allLeaguesCache[weeklyCacheKey(lg.league_id)];
         if (cached?.loaded && cached.matchupData !== undefined && cached.week === viewWeek()) {
-          const el = list.children[i];
+          const el = list.querySelector(`[data-lid="${lg.league_id}"]`);
           if (el) { const tmp = document.createElement('div'); tmp.innerHTML = buildWeeklyLeagueCardHtml(lg, cached, false); el.replaceWith(tmp.firstElementChild); }
+          ensurePlayoffStatus(lg, cached);
         } else {
           loadOneLeagueWeekly(lg, myUid, i);
         }
@@ -8935,12 +9012,14 @@ async function loadOneLeagueWeekly(lg, myUid, cardIndex) {
                     regime: weekRegime(week), ranksSource: weeklyRanksSource, loaded: true };
     allLeaguesCache[weeklyCacheKey(lg.league_id, week)] = entry;
     const list = document.getElementById('ws-leagues-list');
-    if (list && list.children[cardIndex]) {
+    const cardEl = list?.querySelector(`[data-lid="${lg.league_id}"]`);
+    if (cardEl) {
       const tmp = document.createElement('div');
       tmp.innerHTML = buildWeeklyLeagueCardHtml(lg, entry, false);
-      list.children[cardIndex].replaceWith(tmp.firstElementChild);
+      cardEl.replaceWith(tmp.firstElementChild);
     }
     rebuildSummaryBar('ws');
+    ensurePlayoffStatus(lg, entry);
   } catch(e) { console.error('[DraftRoom] loadOneLeagueWeekly:', e); rebuildSummaryBar('ws'); }
 }
 
