@@ -5429,7 +5429,7 @@ function scrollToWeeklyCard(lid) {
 // Each column's FIRST click sorts the way you most often want it: leagues A→Z,
 // standing best-first, win probability worst-first (the whole point is finding the
 // matchups you need to fix), issues most-first. Clicking again reverses.
-const SUMMARY_SORT_DEFAULT_DIR = { league: 1, standing: 1, h2h: 1, issues: -1, outlook: 1, odds: -1 };
+const SUMMARY_SORT_DEFAULT_DIR = { league: 1, standing: 1, h2h: 1, issues: -1, outlook: 1, odds: -1, status: 1 };
 let summarySort = (() => {
   try { return JSON.parse(localStorage.getItem('dr_summary_sort') || 'null')
              || { ls: { key: 'league', dir: 1 }, ws: { key: 'league', dir: 1 } }; }
@@ -6292,7 +6292,7 @@ async function computeOutlook(lg) {
   const N3 = allOrders.length || 1;
   // Your playoff path, round by round: the opponent you most often meet GIVEN that you are in that game (so week 16 assumes
   // you won week 15, week 17 assumes you won week 16), your win chance against him, and how often you are there at all.
-  const po = myR.map((x, r) => {
+  let po = myR.map((x, r) => {
     const top = Object.entries(x.opp).sort((p, q) => q[1] - p[1])[0], oid = top ? +top[0] : null, w = pwk + r;
     return { w, pPlay: x.play / N3, pBye: x.bye / N3, oppId: oid, opp: oid != null ? nameOf(oid) : null, pOpp: top ? top[1] / x.play : 0,
       pWin: oid != null ? winPW(w, mid, oid) : null,
@@ -6330,18 +6330,57 @@ async function computeOutlook(lg) {
     });
     return { weeks, rows, total: Object.fromEntries(weeks.map(w => [w, Math.round(whyRaw[w].total * 10) / 10])), notes, est: Object.fromEntries(weeks.map(w => [w, !!whyRaw[w].est])) };
   })();
-  const title = {
+  let title = {
     pwk, champWk, rounds: nRounds,
     teams: ids.map(id => ({ id, name: nameOf(id), user: userOf(id), mine: id === mine.roster_id, made: stat[id].prob,
       inFinal: nRounds > 1 ? adv[id][nRounds - 2] / N3 : stat[id].prob, champ: adv[id][nRounds - 1] / N3,
       rounds: adv[id].map(c => c / N3) })).sort((a, b) => b.champ - a.champ),
     finals: Object.entries(finalCnt).map(([k, n]) => { const [a, b] = k.split('|').map(Number); return { a, b, p: n / N3 }; }).sort((x, y) => y.p - x.p).slice(0, 4),
   };
+  // ── Real bracket: once the playoffs are underway, the actual matchups replace the seed-based projection ──
+  let bracketStatus = null;
+  try {
+    if (pwk && firstWk >= pwk) {
+      const br = await fetchPlayoffBrackets(lid);
+      bracketStatus = poStatusFor(lg, { myRosterId: mine.roster_id, rosters, users }, firstWk, br);
+      const path = br.w.filter(m => m.p == null || m.p === 1);
+      if (path.length && path.some(m => m.r === 1 && m.w != null) && firstWk > pwk) {
+        const NS = 3000, byM = Object.fromEntries(path.map(m => [m.m, m]));
+        const inBr = new Set(); br.w.forEach(m => { if (m.t1 != null) inBr.add(m.t1); if (m.t2 != null) inBr.add(m.t2); });
+        const champ = {}, fin = {}, myPlay = {}, myOpp = {};
+        const order = path.slice().sort((a, b) => a.r - b.r || a.m - b.m), finalM = path.find(m => m.p === 1);
+        for (let i = 0; i < NS; i++) {
+          const res = {};
+          const team = (slot, from) => slot != null ? slot : (from ? (from.w != null ? res[from.w]?.w : res[from.l]?.l) ?? null : null);
+          order.forEach(m => {
+            const a = team(m.t1, m.t1_from), b = team(m.t2, m.t2_from);
+            let w = null, l = null;
+            if (m.w != null) { w = m.w; l = m.l; }
+            else if (a != null && b != null) { w = Math.random() < winPW(pwk + m.r - 1, a, b) ? a : b; l = w === a ? b : a; }
+            res[m.m] = { w, l };
+            if (a === mid || b === mid) { const o2 = a === mid ? b : a; myPlay[m.r] = (myPlay[m.r] || 0) + 1; if (o2 != null) (myOpp[m.r] ||= {})[o2] = (myOpp[m.r][o2] || 0) + 1; }
+            if (m === finalM) { if (a != null) fin[a] = (fin[a] || 0) + 1; if (b != null) fin[b] = (fin[b] || 0) + 1; if (w != null) champ[w] = (champ[w] || 0) + 1; }
+          });
+        }
+        title = { ...title, live: true,
+          teams: ids.map(id => ({ id, name: nameOf(id), user: userOf(id), mine: id === mid, made: inBr.has(id) ? 1 : 0, inFinal: (fin[id] || 0) / NS, champ: (champ[id] || 0) / NS, rounds: [] }))
+            .sort((a, b) => b.champ - a.champ) };
+        po = Array.from({ length: nRounds }, (_, r) => {
+          const rr = r + 1, w = pwk + r, opps = myOpp[rr] || {}, top = Object.entries(opps).sort((p, q) => q[1] - p[1])[0], oid = top ? +top[0] : null;
+          const played = myPlay[rr] || 0;
+          return { w, pPlay: played / NS, pBye: 0, oppId: oid, opp: oid != null ? nameOf(oid) : null, pOpp: top && played ? top[1] / played : 0,
+            pWin: oid != null ? winPW(w, mid, oid) : null,
+            myLU: (dW[w]?.[mid] || d15[mid])?.lineup, theirLU: oid != null ? (dW[w]?.[oid] || d15[oid])?.lineup : null,
+            myMean: (dW[w]?.[mid] || d15[mid])?.mean, oppMean: oid != null ? (dW[w]?.[oid] || d15[oid])?.mean : null };
+        });
+      }
+    }
+  } catch (_) {}
   return {
     startWk: firstWk, lockedWk,
     injured: (mine.players || []).filter(pid => (OUTLOOK_MISS[outlookStatus(pid)] || _retWeeks[pid] != null) && (baseline[pid] || lastKnown[pid] || 0) >= 5)
       .map(pid => ({ pid, name: sleeperFullName(pid, sleeperById[pid]) || pid, status: outlookStatus(pid), def: outlookDefaultRet(pid, startWk) })),
-    teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hProj : null, pf: pfProj, title, po, why, opt: optRaw, manual: manualOrder, tieRule: OUTLOOK_TIE_RULE[lid] || null, nfl: (hasDiv && !median && divisions.length > 1 && nflGames.length) ? (() => { try { const r = outlookNflSeeding(ids, divisions, nflGames, nPlayoff, nameOf); r.nProj = nflGames.filter(g => g.proj).length; r.names = Object.fromEntries(ids.map(id => [id, nameOf(id)])); return r; } catch (e) { return null; } })() : null,
+    teams, weekFlags, hasDiv, worst, h2h: hasDiv ? h2hProj : null, pf: pfProj, title, po, why, opt: optRaw, bracket: bracketStatus, manual: manualOrder, tieRule: OUTLOOK_TIE_RULE[lid] || null, nfl: (hasDiv && !median && divisions.length > 1 && nflGames.length) ? (() => { try { const r = outlookNflSeeding(ids, divisions, nflGames, nPlayoff, nameOf); r.nProj = nflGames.filter(g => g.proj).length; r.names = Object.fromEntries(ids.map(id => [id, nameOf(id)])); return r; } catch (e) { return null; } })() : null,
     r1: {
       wk: pwk, est: est15,
       // Projected bracket from the displayed seeds: best remaining seed plays the worst (3v6, 4v5 with two byes).
@@ -6415,6 +6454,13 @@ function buildOutlookStatusCell(lg) {
   const o = _outlookCache[lg.league_id];
   if (!o) return `<td class="sb-loading">Projecting…</td>`;
   if (o.skip) return `<td class="sb-loading" title="${escHtml(o.skip)}">—</td>`;
+  if (o.bracket && !o.bracket.none) {                       // playoffs are underway: show where you are in the bracket
+    const b = o.bracket, col = b.group === 'win' ? '#e6b422' : b.group === 'con' ? '#60a5fa' : b.group === 'loser' ? '#a78bfa' : '#64748b';
+    const cur = (o.po || []).find(p => p.w === o.startWk);
+    const winTxt = b.group === 'win' && cur && cur.pWin != null && cur.pPlay > 0.95 ? ` · <b style="color:#cbd5e1">${Math.round(cur.pWin * 100)}%</b> to win` : '';
+    return `<td class="po-status"><span class="po-chip" style="color:${col};border-color:${col}88;background:${col}1f;font-weight:800">${escHtml(b.label)}</span>
+      <div class="po-sub">${escHtml(b.detail)}${winTxt}<br><span style="color:#64748b">${escHtml(({ win: 'Winners bracket', con: 'Consolation game', loser: "Loser's bracket", out: 'Not playing for the title' })[b.group] || '')} · week ${o.startWk}</span></div></td>`;
+  }
   const rec = o.noGames ? `final ${fmtRec(o.cur.w, o.cur.l)}` : `proj ${fmtRec(o.projW, o.projL)}`;
   const range = `#${o.seed}`;
   const rangeTip = o.seedLo === o.seedHi ? '' : ` Likely range: #${o.seedLo} to #${o.seedHi}.`;
@@ -6522,6 +6568,10 @@ function rebuildSummaryBar(mode) {
     return { lg, data, issues, st, h2h, po };
   });
 
+  if (built.some(r => r.po?.bracket && !r.po.bracket.none) && summarySort[mode]?.key === 'league' && !localStorage.getItem('dr_bracket_sort_seen')) {
+    summarySort[mode] = { key: 'status', dir: 1 };
+    try { localStorage.setItem('dr_summary_sort', JSON.stringify(summarySort)); localStorage.setItem('dr_bracket_sort_seen', '1'); } catch(_) {}
+  }
   const sortKey = summarySort[mode]?.key || 'league';
   const sortDir = summarySort[mode]?.dir || 1;
   const sortVal = r => sortKey === 'league'   ? r.lg.name.toLowerCase()
@@ -6529,6 +6579,7 @@ function rebuildSummaryBar(mode) {
                      : sortKey === 'h2h'      ? (r.h2h?.winPct ?? null)
                      : sortKey === 'odds'     ? (r.po && !r.po.skip ? r.po.prob : null)
                      : sortKey === 'outlook'  ? (r.po && !r.po.skip ? outlookSortKey(r.po) : null)
+                     : sortKey === 'status'   ? (r.po && !r.po.skip ? (r.po.bracket && !r.po.bracket.none ? r.po.bracket.order : 20 + outlookSortKey(r.po) / 100) : null)
                      : sortKey === 'issues'   ? (r.issues ? r.issues.length : null)
                      : null;
   built.sort((a, b) => {
@@ -6592,7 +6643,8 @@ function rebuildSummaryBar(mode) {
            'Sort by win probability — worst matchups first, so the ones worth working on come to the top') : ''}
       <th class="sb-th" title="Sort the playoff outlook by projected seed (best first) or by odds of making the playoffs (highest first)">Playoff outlook
         <span class="sb-sortlink${sortKey === 'outlook' ? ' on' : ''}" onclick="setSummarySort('${mode}','outlook')">seed ${sortKey === 'outlook' ? (sortDir > 0 ? '▲' : '▼') : '⇅'}</span>
-        <span class="sb-sortlink${sortKey === 'odds' ? ' on' : ''}" onclick="setSummarySort('${mode}','odds')">odds ${sortKey === 'odds' ? (sortDir > 0 ? '▲' : '▼') : '⇅'}</span></th>
+        <span class="sb-sortlink${sortKey === 'odds' ? ' on' : ''}" onclick="setSummarySort('${mode}','odds')">odds ${sortKey === 'odds' ? (sortDir > 0 ? '▲' : '▼') : '⇅'}</span>
+        <span class="sb-sortlink${sortKey === 'status' ? ' on' : ''}" onclick="setSummarySort('${mode}','status')" title="Winners-bracket games first, then placement games, loser's bracket and leagues that are out">bracket ${sortKey === 'status' ? (sortDir > 0 ? '▲' : '▼') : '⇅'}</span></th>
       <th class="sb-th" title="Win probability for each remaining week">Rest of season</th>
       <th class="sb-th" title="Chance to win the fantasy championship, from 3,000 simulated seasons through the final playoff week">Championship</th>
       ${th('issues', 'Issues', 'Sort by number of flagged issues — most first')}
