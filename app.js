@@ -2152,6 +2152,34 @@ async function fetchPlayoffBrackets(lid) {
   _poBracketCache[lid] = rec;
   return rec;
 }
+// Sleeper only fills in the next round's slots after it processes a finished game, which can lag. Fill them ourselves:
+// a slot that points at an earlier game takes that game's winner (or loser), and a finished week whose game has no recorded
+// winner is decided from the real scores.
+async function completeBracket(lid, ps, raw, curWeek) {
+  const out = { w: raw.w.map(m => ({ ...m })), l: raw.l.map(m => ({ ...m })) };
+  for (const key of ['w', 'l']) {
+    const arr = out[key], maxR = Math.max(0, ...arr.map(m => m.r));
+    for (let r = 1; r <= maxR; r++) {
+      const week = ps + r - 1;
+      for (const m of arr.filter(x => x.r === r)) {
+        [1, 2].forEach(k => {
+          if (m['t' + k] != null) return;
+          const from = m['t' + k + '_from']; if (!from) return;
+          const src = arr.find(x => x.m === (from.w ?? from.l));
+          const v = src ? (from.w != null ? src.w : src.l) : null;
+          if (v != null) m['t' + k] = v;
+        });
+        if (m.w == null && m.t1 != null && m.t2 != null && week < curWeek) {
+          const rows = await outlookPastMatchups(lid, week);
+          const pts = id => Number(rows.find(x => x.roster_id === id)?.points);
+          const a = pts(m.t1), b = pts(m.t2);
+          if (isFinite(a) && isFinite(b) && (a || b) && a !== b) { m.w = a > b ? m.t1 : m.t2; m.l = a > b ? m.t2 : m.t1; }
+        }
+      }
+    }
+  }
+  return out;
+}
 function poStatusFor(lg, entry, week, br) {
   const ps = Number(lg?.settings?.playoff_week_start) || 0;
   const my = entry?.myRosterId;
@@ -2205,7 +2233,7 @@ async function ensurePlayoffStatus(lg, entry) {
   const ps = Number(lg?.settings?.playoff_week_start) || 0;
   if (!ps || week < ps || !entry?.myRosterId) return;
   try {
-    const br = await fetchPlayoffBrackets(lg.league_id);
+    const br = await completeBracket(lg.league_id, ps, await fetchPlayoffBrackets(lg.league_id), week);
     _poStatus[k] = poStatusFor(lg, entry, week, br);
   } catch (_) { return; }
   const list = document.getElementById('ws-leagues-list'), card = list?.querySelector(`[data-lid="${lg.league_id}"]`);
@@ -4884,7 +4912,7 @@ async function computeOutlook(lg) {
   let bracketStatus = null;
   try {
     if (pwk && firstWk >= pwk) {
-      const br = await fetchPlayoffBrackets(lid);
+      const br = await completeBracket(lid, pwk, await fetchPlayoffBrackets(lid), firstWk);
       bracketStatus = poStatusFor(lg, { myRosterId: mine.roster_id, rosters, users }, firstWk, br);
       const path = br.w.filter(m => m.p == null || m.p === 1);
       if (path.length && path.some(m => m.r === 1 && m.w != null) && firstWk > pwk) {
